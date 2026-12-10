@@ -1,16 +1,33 @@
 """건강기능식품 검색 — 식품안전나라 공공데이터 (검색은 저장된 파일에서, 비용 0원)."""
+import re
+
 import pandas as pd
 import streamlit as st
+from PIL import Image
 
 from hff.highlight import mark
 from hff.search import FIELDS, LIMIT, count, open_db, search, shapes
 
-st.set_page_config(page_title="건강기능식품 검색", page_icon="🔎", layout="wide")
-st.markdown(
-    "<style>mark{background:#fff3a3;padding:0 1px;border-radius:2px}"
-    ".hff-text{white-space:pre-wrap;line-height:1.6;margin:0 0 .8rem 0}</style>",
-    unsafe_allow_html=True,
-)
+# 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
+st.set_page_config(page_title="건강기능식품 검색", page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
+                   layout="wide")
+st.markdown("""<style>
+mark{background:#fff3a3;padding:0 1px;border-radius:2px}
+.hff-text{white-space:pre-wrap;line-height:1.6;margin:0 0 .8rem 0}
+/* 검색칸 안쪽 오른쪽의 동그란 ✕ */
+div[class*="st-key-q_"] input{padding-right:2.4rem}
+div[class*="st-key-clr_"]{position:relative;height:0;margin-top:-1rem;z-index:5;width:100% !important}
+div[class*="st-key-clr_"] button{position:absolute;top:-2.05rem;right:.55rem;
+  width:1.35rem;height:1.35rem;min-height:0;padding:0;border:none;border-radius:50%;
+  background:#c9c9c9;color:#fff;font-size:.7rem;line-height:1}
+div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
+/* 비교 표 */
+.hff-cmp{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.92rem}
+.hff-cmp th,.hff-cmp td{border:1px solid #e6e6e6;padding:.5rem .6rem;vertical-align:top;
+  white-space:pre-wrap;line-height:1.55;word-break:break-all}
+.hff-cmp th{background:#f6f6f6;text-align:left}
+.hff-cmp td.k{background:#fafafa;font-weight:600;width:9rem}
+</style>""", unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -20,12 +37,15 @@ def get_con():
 
 con = get_con()
 
-# 표마다: 목록에 보일 칸, 상세에 보일 칸, CSV 칸 이름
+TABS = {"products": "제품 (품목제조신고)", "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}
+COMPARE_MAX = 3
+
+# 표마다: 목록에 보일 칸, 상세에 보일 칸
 VIEW = {
     "products": {
         "list": {"name": "제품명", "company": "업소명", "shape": "제형", "category": "분류", "permit_date": "신고일자"},
-        "title": lambda r: f"{r['name']} · {r['company']}",
-        "meta": lambda r: f"신고번호 {r['report_no']} · 분류 {r['category'] or '-'} · 제형 {r['shape'] or '-'} · 신고 {r['permit_date']} · 소비기한 {r['shelf_life'] or '-'}",
+        "title": lambda r: r["name"],
+        "meta": {"report_no": "신고번호", "category": "분류", "shape": "제형", "permit_date": "신고일자", "shelf_life": "소비기한"},
         "body": {"functionality": "주된 기능성", "intake": "섭취방법", "caution": "섭취 시 주의사항",
                  "raw_materials": "기능성 원재료", "indiv_raw": "개별 원재료", "etc_raw": "기타 원재료",
                  "cap_raw": "캡슐 원재료", "standard": "기준규격"},
@@ -33,53 +53,138 @@ VIEW = {
     "recognized": {
         "list": {"raw_name": "원료명", "recog_no": "인정번호", "company": "업소명", "permit_date": "인정일자"},
         "title": lambda r: r["raw_name"],
-        "meta": lambda r: f"인정번호 {r['recog_no']} · {r['company']} · 인정 {r['permit_date']}",
+        "meta": {"recog_no": "인정번호", "permit_date": "인정일자"},
         "body": {"functionality": "기능성", "daily_intake": "1일 섭취량", "caution": "주의사항"},
     },
     "individual": {
         "list": {"raw_name": "원료명", "recog_no": "인정번호", "intake_low": "1일 섭취량 하한", "intake_high": "1일 섭취량 상한"},
         "title": lambda r: r["raw_name"],
-        "meta": lambda r: f"인정번호 {r['recog_no']} · 1일 섭취량 {r['intake_low'] or '-'} ~ {r['intake_high'] or '-'}",
+        "meta": {"recog_no": "인정번호", "intake_low": "1일 섭취량 하한", "intake_high": "1일 섭취량 상한"},
         "body": {"functionality": "주된 기능성", "caution": "주의사항"},
     },
 }
 
 
+# ---------- 화면 상태 (조건 줄) ----------
+# 검색칸·기준·제형·탭은 주소(링크)에 저장된다 → 링크를 보내면 같은 검색이 열린다.
+
+def _init_rows() -> None:
+    """처음 열 때: 링크에 담긴 조건 줄 번호대로 줄을 만든다."""
+    if st.session_state.get("_ready"):
+        return
+    for table in TABS:
+        ids = sorted({int(m.group(1)) for k in st.query_params
+                      for m in [re.fullmatch(rf"[fq]_{table}_(\d+)", k)] if m})
+        st.session_state[f"rows_{table}"] = ids or [0]
+        st.session_state[f"next_{table}"] = (max(ids) + 1) if ids else 1
+    st.session_state["_ready"] = True
+
+
+def _clear_row(table: str, rid: int) -> None:
+    st.session_state[f"q_{table}_{rid}"] = ""
+    st.session_state[f"f_{table}_{rid}"] = "전체"
+
+
+def _reset_selection(table: str) -> None:
+    st.session_state.pop(f"df_{table}", None)
+
+
+def on_clear(table: str, rid: int) -> None:
+    st.session_state[f"q_{table}_{rid}"] = ""
+    _reset_selection(table)
+
+
+def on_remove(table: str, rid: int) -> None:
+    _clear_row(table, rid)  # 링크에서도 지워지게 기본값으로 돌린 뒤 뺀다
+    st.session_state[f"rows_{table}"].remove(rid)
+    _reset_selection(table)
+
+
+def on_add(table: str) -> None:
+    rid = st.session_state[f"next_{table}"]
+    st.session_state[f"rows_{table}"].append(rid)
+    st.session_state[f"next_{table}"] = rid + 1
+
+
+def on_reset() -> None:
+    """전체 초기화: 모든 탭의 조건·제형·선택을 처음 상태로."""
+    for table in TABS:
+        for rid in st.session_state[f"rows_{table}"]:
+            _clear_row(table, rid)
+        st.session_state[f"rows_{table}"] = st.session_state[f"rows_{table}"][:1]
+        _reset_selection(table)
+    st.session_state["shape"] = "전체"
+
+
+def on_company(table: str, company: str) -> None:
+    """업소명을 누르면: 그 업소의 제품 전체 보기 (제품 탭, 조건 하나 = 업소명)."""
+    for t in TABS:
+        _reset_selection(t)
+    for rid in st.session_state["rows_products"]:
+        _clear_row("products", rid)
+    first = st.session_state["rows_products"][0]
+    st.session_state["rows_products"] = [first]
+    st.session_state[f"f_products_{first}"] = "업소명"
+    st.session_state[f"q_products_{first}"] = company
+    st.session_state["shape"] = "전체"
+    st.session_state["tab"] = TABS["products"]
+
+
+# ---------- 화면 조각 ----------
+
 def condition_rows(table: str) -> list[tuple[str, str]]:
-    """[+ 조건 추가]로 늘리는 조건 줄들. 돌려주는 값: [(기준, 검색어)]"""
-    key = f"rows_{table}"
-    if key not in st.session_state:
-        st.session_state[key] = [0]
-        st.session_state[f"next_{table}"] = 1
     conds = []
-    for i, rid in enumerate(list(st.session_state[key])):
-        c1, c2, c3, c4 = st.columns([1.2, 5, 0.35, 0.6], vertical_alignment="bottom")
-        label = c1.selectbox("기준", list(FIELDS[table]), key=f"f_{table}_{rid}",
-                             label_visibility="visible" if i == 0 else "collapsed")
-        qkey = f"q_{table}_{rid}"
-        text = c2.text_input("검색어", key=qkey,
-                             label_visibility="visible" if i == 0 else "collapsed")
-        c3.button("✕", key=f"clr_{table}_{rid}", help="검색어 지우기",
-                  on_click=lambda k=qkey: st.session_state.update({k: ""}))
-        if len(st.session_state[key]) > 1 and c4.button("빼기", key=f"x_{table}_{rid}"):
-            st.session_state[key].remove(rid)
-            st.rerun()
+    rows = list(st.session_state[f"rows_{table}"])
+    for i, rid in enumerate(rows):
+        c1, c2, c3 = st.columns([1.2, 5.35, 0.6], vertical_alignment="bottom")
+        vis = "visible" if i == 0 else "collapsed"
+        fkey, qkey = f"f_{table}_{rid}", f"q_{table}_{rid}"
+        label = c1.selectbox("기준", list(FIELDS[table]), key=fkey, label_visibility=vis, bind="query-params")
+        with c2:
+            text = st.text_input("검색어", key=qkey, label_visibility=vis, bind="query-params")
+            if text:
+                st.button("✕", key=f"clr_{table}_{rid}", help="검색어 지우기",
+                          on_click=on_clear, args=(table, rid))
+        if len(rows) > 1:
+            c3.button("빼기", key=f"x_{table}_{rid}", on_click=on_remove, args=(table, rid))
         conds.append((label, text))
-    if st.button("＋ 조건 추가", key=f"add_{table}"):
-        st.session_state[key].append(st.session_state[f"next_{table}"])
-        st.session_state[f"next_{table}"] += 1
-        st.rerun()
     return conds
+
+
+def _html_meta(table: str, r: dict) -> str:
+    return " · ".join(f"{lab} {r.get(c) or '-'}" for c, lab in VIEW[table]["meta"].items())
 
 
 def show_detail(table: str, r: dict, words: list[str]) -> None:
     v = VIEW[table]
     st.markdown(f"#### {mark(v['title'](r), words)}", unsafe_allow_html=True)
-    st.caption(v["meta"](r))
+    if r.get("company"):
+        st.button(f"🏢 {r['company']} — 이 업소 제품 전체 보기", key=f"co_{table}",
+                  on_click=on_company, args=(table, r["company"]))
+    st.caption(_html_meta(table, r))
     for col, label in v["body"].items():
         if r.get(col):
             st.markdown(f"**{label}**")
             st.markdown(f"<div class='hff-text'>{mark(r[col], words)}</div>", unsafe_allow_html=True)
+
+
+def show_compare(table: str, picked: list[dict], words: list[str]) -> None:
+    v = VIEW[table]
+    fields = {**({"company": "업소명"} if table != "individual" else {}), **v["meta"], **v["body"]}
+    head = "".join(f"<th>{mark(v['title'](r), words)}</th>" for r in picked)
+    body = ""
+    for col, lab in fields.items():
+        if not any(r.get(col) for r in picked):
+            continue
+        cells = "".join(f"<td>{mark(r.get(col) or '-', words)}</td>" for r in picked)
+        body += f"<tr><td class='k'>{lab}</td>{cells}</tr>"
+    st.markdown(f"<table class='hff-cmp'><tr><th style='width:9rem'></th>{head}</tr>{body}</table>",
+                unsafe_allow_html=True)
+    if table != "individual":
+        cols = st.columns(len(picked))
+        for i, r in enumerate(picked):
+            cols[i].button(f"🏢 {r['company']} 제품 전체", key=f"cmpco_{table}_{i}",
+                           on_click=on_company, args=(table, r["company"]))
 
 
 def results(table: str, res, words: list[str]) -> None:
@@ -105,28 +210,39 @@ def results(table: str, res, words: list[str]) -> None:
     if res.partial:
         st.warning(f"모든 단어가 맞는 결과가 적어서, 단어 {res.need}개 이상 맞는 결과 {len(res.partial)}건을 아래에 더했어요 ('맞은 단어' 칸).")
     ev = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
-                      selection_mode="single-row", key=f"df_{table}", height=min(420, 38 + 35 * len(df)))
-    csv_cols = list(v["list"]) + list(v["body"]) if table != "products" else \
-        ["report_no", "name", "company", "industry", "shape", "category", "permit_date", "shelf_life",
-         "functionality", "intake", "caution", "raw_materials", "indiv_raw", "etc_raw", "cap_raw", "standard"]
-    labels = {**v["list"], **v["body"], "report_no": "신고번호", "industry": "업종", "shelf_life": "소비기한"}
-    csv = pd.DataFrame([{labels.get(c, c): r.get(c, "") for c in dict.fromkeys(csv_cols)} for r in rows])
+                      selection_mode="multi-row", key=f"df_{table}", height=min(420, 38 + 35 * len(df)))
+    csv_cols = ["report_no", "name", "company", "industry", "shape", "category", "permit_date", "shelf_life",
+                "functionality", "intake", "caution", "raw_materials", "indiv_raw", "etc_raw", "cap_raw",
+                "standard"] if table == "products" else list(dict.fromkeys([*v["list"], *v["meta"], *v["body"]]))
+    labels = {**v["list"], **v["meta"], **v["body"], "report_no": "신고번호", "industry": "업종",
+              "shelf_life": "소비기한", "name": "제품명", "company": "업소명"}
+    csv = pd.DataFrame([{labels.get(c, c): r.get(c, "") for c in csv_cols} for r in rows])
     st.download_button("⬇ 목록 내려받기 (CSV·엑셀용)", csv.to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"{table}_검색결과.csv", mime="text/csv", key=f"csv_{table}")
-    sel = ev.selection.rows if ev and ev.selection else []
-    st.caption("표에서 줄을 누르면 아래에 자세한 내용이 나와요.")
-    if sel:
-        with st.container(border=True):
+
+    sel = [i for i in (ev.selection.rows if ev and ev.selection else []) if i < len(rows)]
+    if not sel:
+        st.caption("표에서 줄을 고르면 아래에 자세한 내용이, 2~3개를 고르면 나란히 비교가 나와요.")
+        return
+    with st.container(border=True):
+        if len(sel) == 1:
             show_detail(table, rows[sel[0]], words)
+        else:
+            if len(sel) > COMPARE_MAX:
+                st.caption(f"비교는 {COMPARE_MAX}개까지예요. 먼저 고른 {COMPARE_MAX}개만 보여요.")
+            show_compare(table, [rows[i] for i in sel[:COMPARE_MAX]], words)
 
 
 def tab(table: str) -> None:
     conds = condition_rows(table)
     shape = None
+    c1, c2, _ = st.columns([1.2, 1.2, 4.75], vertical_alignment="bottom")
     if table == "products":
-        c1, _ = st.columns([1.2, 5.95])
-        s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape")
+        s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape", bind="query-params")
         shape = None if s == "전체" else s
+        c2.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
+    else:
+        c1.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
     if not any(t.strip(" ,") for _, t in conds) and not shape:
         return
     res = search(con, table, conds, shape=shape, use_synonyms=True)  # 같은 원료 다른 이름: 항상 켬
@@ -134,18 +250,22 @@ def tab(table: str) -> None:
     results(table, res, words)
 
 
-st.title("건강기능식품 검색")
+# ---------- 화면 ----------
+_init_rows()
+
+h1, h2 = st.columns([5, 1], vertical_alignment="bottom")
+h1.title("건강기능식품 검색")
+h2.button("↺ 전체 초기화", on_click=on_reset, use_container_width=True)
 st.caption(
     f"식품안전나라 공공데이터 · 제품 {count(con, 'products'):,}건 · "
-    f"고시·인정 원료 {count(con, 'recognized'):,}건 · 개별인정형 {count(con, 'individual'):,}건"
+    f"고시·인정 원료 {count(con, 'recognized'):,}건 · 개별인정형 {count(con, 'individual'):,}건 · "
+    "검색하면 주소창 링크에 검색 조건이 담겨요. 링크를 보내면 같은 결과가 열려요."
 )
-t1, t2, t3 = st.tabs(["제품 (품목제조신고)", "기능성 원료 인정현황", "개별인정형 원료"])
-with t1:
-    tab("products")
-with t2:
-    tab("recognized")
-with t3:
-    tab("individual")
+tabs = st.tabs(list(TABS.values()), key="tab", bind="query-params", on_change="rerun")
+for (table, _), t in zip(TABS.items(), tabs):
+    if t.open:
+        with t:
+            tab(table)
 
 st.divider()
 st.caption("자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요.")
