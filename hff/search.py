@@ -31,9 +31,14 @@ FIELDS = {
                    "업소명": "s_company", "인정번호": "s_recog"},
     "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_recog"},
     "notified": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "지표성분": "s_indicator"},
+    # 일반식품: '전체'는 합친 칸 없이 여러 칸을 하나씩 본다(*)
+    "foods": {"전체": "*", "제품명": "s_name", "원재료": "s_raw", "업소명": "s_company",
+              "식품유형": "s_type", "보고번호": "report_no"},
 }
+ANY_COLS = {"foods": ["s_name", "s_raw", "s_company", "s_type"]}
 # 정렬 기준 칸 (최근 것 먼저)
-SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no", "notified": "name"}
+SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no", "notified": "name",
+        "foods": "permit_date"}
 ASC = {"notified"}  # 가나다 순으로 볼 표
 DATE_COLS = {"permit_date"}
 
@@ -128,9 +133,10 @@ def _like(v: str) -> str:
     return "%" + v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def _term_sql(t: Term) -> tuple[str, list[str]]:
-    sql = "(" + " OR ".join(f"{t.col} LIKE ? ESCAPE '\\'" for _ in t.alts) + ")"
-    return sql, [_like(a) for a in t.alts]
+def _term_sql(t: Term, table: str = "") -> tuple[str, list[str]]:
+    cols = ANY_COLS.get(table, []) if t.col == "*" else [t.col]
+    sql = "(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in cols for _ in t.alts) + ")"
+    return sql, [_like(a) for _ in cols for a in t.alts]
 
 
 def build_terms(table: str, conditions: list[tuple[str, str]], use_synonyms: bool = False) -> list[Term]:
@@ -167,7 +173,7 @@ def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]
     if not terms and not base:
         return Result(0, [], terms=terms)
 
-    parts = [_term_sql(t) for t in terms]
+    parts = [_term_sql(t, table) for t in terms]
     where = base + [s for s, _ in parts]
     params = base_p + [p for _, ps in parts for p in ps]
     w = " WHERE " + " AND ".join(where)

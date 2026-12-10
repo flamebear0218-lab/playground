@@ -74,3 +74,16 @@ def test_meta(tmp_path):
     assert food.get_meta(con, "updated_through") is None
     food.set_meta(con, "updated_through", "20261210")
     assert food.get_meta(con, "updated_through") == "20261210"
+
+
+def test_search_foods(tmp_path):
+    from hff.search import search
+    con = make(tmp_path)
+    names = lambda res: [r["name"] for r in res.rows]  # noqa: E731
+    assert names(search(con, "foods", [("전체", "고춧가루")])) == ["포기김치", "깍두기"]   # 최근 보고 순
+    assert names(search(con, "foods", [("전체", "젓갈, 김치")])) == ["포기김치"]       # 원재료 + 제품명
+    assert names(search(con, "foods", [("원재료", "배추고춧가루")])) == []            # 칸 안 쉼표를 건너뛰지 않음
+    assert names(search(con, "foods", [("원재료", "배추, 고춧가루")])) == ["포기김치"]
+    assert names(search(con, "foods", [("식품유형", "김치류"), ("제품명", "깍두기")])) == ["깍두기"]
+    assert names(search(con, "foods", [("보고번호", "F2")])) == ["깍두기"]
+    assert search(con, "foods", [("업소명", "시험 식품")]).total == 2                # 띄어쓰기 무시

@@ -1,10 +1,12 @@
 """건강기능식품 검색 — 식품안전나라 공공데이터 (검색은 저장된 파일에서, 비용 0원)."""
 import re
+import threading
 
 import pandas as pd
 import streamlit as st
 from PIL import Image
 
+from hff import food
 from hff.highlight import mark
 from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
 from hff.schema import strip_parens
@@ -59,8 +61,40 @@ con = get_con(VERSION)
 idx = get_index(VERSION)
 nidx = get_notified(VERSION)
 
+
+class FoodLoader:
+    """일반식품 검색 파일(압축 77MB)을 뒤에서 받아 푼다. 그동안 다른 탭은 그대로 쓸 수 있다."""
+
+    def __init__(self, version: str):
+        self.version, self.progress, self.error, self.con = version, 0.0, None, None
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            have = food.LOCAL_VERSION.read_text().strip() if food.LOCAL_VERSION.exists() else ""
+            if not food.DB.exists() or have != self.version:
+                food.download_db(self.version, progress=lambda x: setattr(self, "progress", x))
+            self.con = food.open_food()
+        except Exception as e:  # noqa: BLE001
+            self.error = f"{type(e).__name__}: {e}"
+
+
+@st.cache_resource
+def get_food(version: str) -> FoodLoader:
+    return FoodLoader(version)
+
+
+FOOD_VERSION = food.VERSION_FILE.read_text().strip() if food.VERSION_FILE.exists() else ""
+food_loader = get_food(FOOD_VERSION) if FOOD_VERSION else None
+
+
+def con_for(table: str):
+    if table == "foods":
+        return food_loader.con if food_loader else None
+    return con
+
 TABS = {"products": "제품 (품목제조신고)", "notified": "고시형 원료 (공전)",
-        "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}
+        "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료", "foods": "일반식품"}
 COMPARE_MAX = 3
 
 # 표마다: 목록에 보일 칸, 상세에 보일 칸
@@ -84,6 +118,13 @@ VIEW = {
         "title": lambda r: r["raw_name"],
         "meta": {"recog_no": "인정번호", "intake_low": "1일 섭취량 하한", "intake_high": "1일 섭취량 상한"},
         "body": {"functionality": "주된 기능성", "caution": "주의사항"},
+    },
+    "foods": {
+        "list": {"name": "제품명", "company": "업소명", "food_type": "식품유형", "permit_date": "보고일자"},
+        "title": lambda r: r["name"],
+        "meta": {"report_no": "품목제조보고번호", "food_type": "식품유형", "permit_date": "보고일자",
+                 "shelf_life": "소비기한"},
+        "body": {"raw": "원재료"},
     },
     "notified": {
         "list": {"name": "원료명", "intake": "1일 섭취량", "functionality": "주된 기능성"},
@@ -162,8 +203,8 @@ def goto(table: str, label: str, query: str) -> None:
 
 
 def on_company(table: str, company: str) -> None:
-    """업소명을 누르면: 그 업소의 제품 전체 보기."""
-    goto("products", "업소명", company)
+    """업소명을 누르면: 그 업소의 제품 전체 보기 (일반식품은 일반식품 탭에서)."""
+    goto("foods" if table == "foods" else "products", "업소명", company)
 
 
 # ---------- 화면 조각 ----------
@@ -200,7 +241,7 @@ def show_detail(table: str, r: dict, words: list[str]) -> None:
     st.caption(_html_meta(table, r))
     if table == "products":
         raw_info(r)
-    else:
+    elif table != "foods":
         users_link(table, r)
     for col, label in v["body"].items():
         if r.get(col):
@@ -312,7 +353,7 @@ def show_compare(table: str, picked: list[dict], words: list[str]) -> None:
 
 def results(table: str, res, words: list[str]) -> None:
     v = VIEW[table]
-    total_all = count(con, table)
+    total_all = count(con_for(table), table)
     pct = res.total / total_all * 100 if total_all else 0
     msg = f"전체 {total_all:,}건 중 **{res.total:,}건** 찾았어요 ({pct:.1f}%)"
     if res.total > LIMIT:
@@ -359,7 +400,33 @@ def results(table: str, res, words: list[str]) -> None:
             show_compare(table, [rows[i] for i in sel[:COMPARE_MAX]], words)
 
 
+@st.fragment(run_every=3)
+def food_waiting() -> None:
+    """일반식품 파일을 받는 동안 3초마다 진행을 보여 주고, 다 되면 화면을 새로 그린다."""
+    if food_loader is None:
+        st.info("일반식품 데이터를 준비하고 있어요. (GitHub에서 처음 만드는 중 — 잠시 뒤 다시 열어 주세요)")
+        return
+    if food_loader.con is not None:
+        st.rerun()
+    if food_loader.error:
+        st.error("일반식품 데이터를 받지 못했어요. 잠시 뒤 새로고침해 주세요.")
+        st.caption(food_loader.error)
+        return
+    st.info("일반식품 109만 건을 준비하고 있어요. 처음 한 번만, 1~2분 걸려요. 다른 탭은 그대로 쓸 수 있어요.")
+    st.progress(min(food_loader.progress, 1.0))
+
+
+@st.cache_data(max_entries=300, ttl=3600, show_spinner=False)
+def cached_search(version: str, table: str, conds: tuple, shape):
+    """같은 검색은 한 시간 동안 저장해 둔 결과를 다시 쓴다 (화면을 다시 그릴 때마다 다시 찾지 않게).
+    version이 바뀌면(데이터 갱신) 저장한 결과는 저절로 안 쓰인다."""
+    return search(con_for(table), table, list(conds), shape=shape, use_synonyms=True)  # 다른 이름: 항상 켬
+
+
 def tab(table: str) -> None:
+    if table == "foods" and con_for("foods") is None:
+        food_waiting()
+        return
     conds = condition_rows(table)
     shape = None
     c1, c2, _ = st.columns([1.2, 1.2, 4.75], vertical_alignment="bottom")
@@ -371,7 +438,8 @@ def tab(table: str) -> None:
         c1.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
     if not any(t.strip(" ,") for _, t in conds) and not shape:
         return
-    res = search(con, table, conds, shape=shape, use_synonyms=True)  # 같은 원료 다른 이름: 항상 켬
+    ver = FOOD_VERSION if table == "foods" else VERSION
+    res = cached_search(ver, table, tuple(conds), shape)
     words = [a for t in res.terms for a in t.alts]
     results(table, res, words)
 
@@ -385,7 +453,7 @@ h2.button("↺ 전체 초기화", on_click=on_reset, use_container_width=True)
 st.caption(
     f"식품안전나라 공공데이터 · 제품 {count(con, 'products'):,}건 · "
     f"고시·인정 원료 {count(con, 'recognized'):,}건 · 개별인정형 {count(con, 'individual'):,}건 · "
-    "검색하면 주소창 링크에 검색 조건이 담겨요. 링크를 보내면 같은 결과가 열려요."
+    "일반식품 109만 건 · 검색하면 주소창 링크에 검색 조건이 담겨요. 링크를 보내면 같은 결과가 열려요."
 )
 tabs = st.tabs(list(TABS.values()), key="tab", bind="query-params", on_change="rerun")
 # 모든 탭을 매번 그린다: 안 보이는 탭의 검색칸도 있어야 다른 탭으로 옮겨 갈 때 링크에 조건이 담긴다
