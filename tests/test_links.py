@@ -61,6 +61,10 @@ def test_recognized_by_recog_no(con):
     assert [r["raw_name"] for r in res.rows] == ["정어리펩타이드 SP100N(기능성원료인정제2004-1호)"]
 
 
+def _aliases_of(idx):
+    return [k for k in idx.keys if k not in idx.by_name]
+
+
 def test_notified_match():
     import sqlite3
     from hff.links import NotifiedIndex, intake_text
@@ -73,11 +77,21 @@ def test_notified_match():
         {"PRDCT_NM": "가르시니아캄보지아 추출물"},
         {"PRDCT_NM": "비타민D", "DAY_INTK_LOWLIMIT": "1.5", "DAY_INTK_HIGHLIMIT": "10", "INTK_UNIT": "μg"},
         {"PRDCT_NM": "철"},
+        {"PRDCT_NM": "NAG(엔에이지, N-아세틸글루코사민, N-Acetylglucosamine)"},
+        {"PRDCT_NM": "글루코사민"},
+        {"PRDCT_NM": "차전자피식이섬유"},
+        {"PRDCT_NM": "Lactobacillus sakei Probio65(제2013-17호)"},
+        {"PRDCT_NM": "EPA 및 DHA 함유 유지"},
+        {"PRDCT_NM": "뮤코다당.단백"},
     ])
     insert_rows(con, "I0960", [
         {"PC_KOR_NM": "홍삼", "T_KOR_NM": "진세노사이드", "SPEC_VAL_SUMUP": "표시량의 80% 이상"},
         {"PC_KOR_NM": "포도추출분말(제2019-30호)", "T_KOR_NM": "카테킨", "SPEC_VAL_SUMUP": "80~120%"},
         {"PC_KOR_NM": "홍삼", "T_KOR_NM": "진세노사이드", "SPEC_VAL_SUMUP": "표시량의 80% 이상", "VALD_BEGN_DT": "2026"},
+        {"PC_KOR_NM": "홍삼", "T_KOR_NM": "진세노사이드", "SPEC_VAL_SUMUP": "원료성 제품 : 표시량 이상"},
+        {"PC_KOR_NM": "홍삼", "T_KOR_NM": "아플라톡신", "SPEC_VAL_SUMUP": ""},
+        {"PC_KOR_NM": "홍삼", "T_KOR_NM": "아플라톡신", "SPEC_VAL_SUMUP": "15 이하"},
+        {"PC_KOR_NM": "홍삼(제2024-20호)", "T_KOR_NM": "규격", "SPEC_VAL_SUMUP": "공전 홍삼에 따름"},
     ])
     idx = NotifiedIndex(con)
     assert idx.match("홍삼")["name"] == "홍삼"
@@ -87,7 +101,23 @@ def test_notified_match():
     assert idx.match("철갑상어") is None                         # 한 글자 이름은 같을 때만
     assert idx.match("철")["name"] == "철"
     assert idx.match("없는원료") is None
-    assert len(idx.specs_for_name("홍삼")) == 2                  # 같은 품목의 규격 줄이 겹쳐도 모두 남는다
+    # 괄호 속 별명으로 찾기 — 'N-아세틸글루코사민'이 '글루코사민'으로 잘못 가면 안 된다 (실제로 있었던 실수)
+    assert idx.match("N-아세틸글루코사민 제품")["name"].startswith("NAG")
+    assert idx.match("글루코사민 제품")["name"] == "글루코사민"
+    assert idx.match("홍삼(원료성)")["name"] == "홍삼"                # 군말 빼기
+    assert idx.match("차전자피 제품")["name"] == "차전자피식이섬유"    # 원재료 이름을 품은 이름
+    assert idx.match("오메가-3지방산함유유지 제품")["name"] == "EPA 및 DHA 함유 유지"  # 동의어 목록
+    assert idx.match("뮤코다당․단백")["name"] == "뮤코다당.단백"       # 가운뎃점 모양 차이
+    assert "제2013-17호" not in str(_aliases_of(idx))
+    specs = [(r["test_item"], r["spec"]) for r in idx.specs_for_name("홍삼")]
+    # 똑같은 줄은 하나만, 빈 규격 줄은 빼고, 조건이 다른 규격(원료성 제품)은 둘 다 남긴다.
+    # 개별인정 '홍삼(제2024-20호)'의 규격은 고시형 '홍삼'에 섞이지 않는다 (실제로 있었던 실수)
+    assert specs == [("아플라톡신", "15 이하"), ("진세노사이드", "원료성 제품 : 표시량 이상"),
+                     ("진세노사이드", "표시량의 80% 이상")]
+    assert [r["test_item"] for r in idx.specs_for_recog("2024-20")] == ["규격"]
     assert [r["test_item"] for r in idx.specs_for_recog("2019-30")] == ["카테킨"]
     assert intake_text(dict(idx.match("홍삼"))) == "3 ~ 80 mg"
     assert intake_text({"intake_low": "", "intake_high": "", "intake_unit": "g"}) == ""
+    assert intake_text({"intake_low": "100000000", "intake_high": "10000000000", "intake_unit": "CFU"}) == \
+        "100,000,000 ~ 10,000,000,000 CFU"
+    assert intake_text({"intake_low": "0.42", "intake_high": "1000", "intake_unit": "mg"}) == "0.42 ~ 1000 mg"

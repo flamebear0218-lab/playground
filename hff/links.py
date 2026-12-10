@@ -91,7 +91,36 @@ def functional_raws(product: dict) -> list[tuple[str, list[str]]]:
 def name_key(text: str) -> str:
     """이름 비교용: 괄호 설명을 빼고, 띄어쓰기·대소문자를 무시한다."""
     from hff.schema import normalize, strip_parens  # schema가 이 파일을 불러오므로 여기서 불러온다
-    return normalize(strip_parens(text or ""))
+    k = normalize(strip_parens(text or ""))
+    return k.translate(_DOTS)
+
+
+_DOTS = str.maketrans({"․": ".", "·": ".", "ㆍ": ".", "‧": "."})  # 가운뎃점 여러 모양을 하나로
+_GENERIC = re.compile(r"(제품|원료성)$")
+_PAREN_INNER = re.compile(r"[(（]([^()（）]*)[)）]")
+
+
+def _aliases(name: str) -> list[str]:
+    """괄호 안의 다른 이름들: 'NAG(엔에이지, N-아세틸글루코사민)' → ['엔에이지', 'n-아세틸글루코사민']"""
+    out = []
+    for inner in _PAREN_INNER.findall(name or ""):
+        if recog_keys(inner):
+            continue  # (제2013-17호) 같은 인정번호는 별명이 아님
+        for part in re.split(r"[,，/]", inner):
+            k = name_key(part)
+            if len(k) >= 2 and not k.replace(".", "").isdigit():
+                out.append(k)
+    return out
+
+
+def clean_key(raw: str) -> str:
+    """제품 원재료 이름 → 비교용. '홍삼 제품', '홍삼(원료성)'의 군말을 뺀다."""
+    k = name_key(raw)
+    while True:
+        k2 = _GENERIC.sub("", k)
+        if k2 == k:
+            return k
+        k = k2
 
 
 class NotifiedIndex:
@@ -99,29 +128,53 @@ class NotifiedIndex:
 
     def __init__(self, con: sqlite3.Connection):
         self.by_name: dict[str, dict] = {}
+        aliases: dict[str, dict] = {}
         for r in con.execute("SELECT * FROM notified"):
             r = dict(r)
             self.by_name.setdefault(name_key(r["name"]), r)
+            for a in _aliases(r["name"]):
+                aliases.setdefault(a, r)
+        # 대표 이름이 별명보다 우선
+        self.keys: dict[str, dict] = {**aliases, **self.by_name}
         # 긴 이름부터 맞춰 보기 위해 정렬 ('홍삼'보다 '홍삼농축액'이 먼저)
-        self._names = sorted(self.by_name, key=len, reverse=True)
+        self._long_first = sorted(self.keys, key=len, reverse=True)
+        self._short_first = sorted(self.keys, key=len)
         self.specs_by_name: dict[str, list[dict]] = {}
         self.specs_by_recog: dict[str, list[dict]] = {}
-        for r in con.execute("SELECT * FROM specs ORDER BY item_name, test_item"):
+        for r in con.execute("SELECT * FROM specs ORDER BY item_name, test_item, spec"):
             r = dict(r)
-            self.specs_by_name.setdefault(name_key(r["item_name"]), []).append(r)
-            for k in recog_keys(r["item_name"])[:1]:
-                self.specs_by_recog.setdefault(k, []).append(r)
+            keys = recog_keys(r["item_name"])[:1]
+            if keys:  # 개별인정 원료의 규격은 인정번호로만 (같은 이름의 고시형 원료와 섞지 않는다)
+                self.specs_by_recog.setdefault(keys[0], []).append(r)
+            else:
+                self.specs_by_name.setdefault(name_key(r["item_name"]), []).append(r)
+        for d in (self.specs_by_name, self.specs_by_recog):
+            for k in d:
+                d[k] = dedupe_specs(d[k])
 
     def match(self, raw: str) -> dict | None:
-        """제품 원재료 이름 → 고시형 원료. 같은 이름이 먼저, 없으면 원재료 이름 안에 든 가장 긴 고시형 원료 이름."""
-        k = name_key(raw)
+        """제품 원재료 이름 → 고시형 원료.
+        1) 이름(또는 괄호 속 별명)이 같은 것  2) 원재료 이름 안에 든 가장 긴 이름
+        3) 원재료 이름을 품은 가장 짧은 이름 ('차전자피' → '차전자피식이섬유')"""
+        k = clean_key(raw)
         if not k:
             return None
-        if k in self.by_name:
-            return self.by_name[k]
-        for n in self._names:
+        if k in self.keys:
+            return self.keys[k]
+        for n in self._long_first:
             if len(n) >= 2 and n in k:
-                return self.by_name[n]
+                return self.keys[n]
+        if len(k) >= 2:
+            for n in self._short_first:
+                if k in n:
+                    return self.keys[n]
+        # 4) 같은 원료 다른 이름 목록(data/synonyms.json): '오메가-3 지방산 함유 유지' → 'EPA 및 DHA 함유 유지'
+        from hff.search import _groups
+        for group in _groups()[0]:
+            if any(len(m) >= 3 and m in k for m in group):
+                for other in group:
+                    if other in self.keys:
+                        return self.keys[other]
         return None
 
     def specs_for_name(self, name: str) -> list[dict]:
@@ -131,9 +184,30 @@ class NotifiedIndex:
         return self.specs_by_recog.get(key, [])
 
 
+def dedupe_specs(rows: list[dict]) -> list[dict]:
+    """같은 시험 항목·같은 규격이 여러 줄이면 한 줄만. 규격이 빈 줄은 같은 항목에 규격 있는 줄이 있으면 뺀다."""
+    filled = {r["test_item"] for r in rows if (r.get("spec") or r.get("spec_value"))}
+    out, seen = [], set()
+    for r in rows:
+        spec = r.get("spec") or r.get("spec_value") or ""
+        if not spec and r["test_item"] in filled:
+            continue
+        k = (r["test_item"], spec)
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def _num(x: str) -> str:
+    """큰 정수에 쉼표: '100000000' → '100,000,000' (소수·글자는 그대로)."""
+    return f"{int(x):,}" if x.isdigit() and len(x) > 4 else x
+
+
 def intake_text(r: dict) -> str:
     """1일 섭취량 '0.42 ~ 7 mg' 꼴로."""
-    lo, hi, unit = r.get("intake_low") or "", r.get("intake_high") or "", r.get("intake_unit") or ""
+    lo, hi, unit = (_num(r.get("intake_low") or ""), _num(r.get("intake_high") or ""),
+                    r.get("intake_unit") or "")
     if lo and hi:
         s = f"{lo} ~ {hi}"
     else:

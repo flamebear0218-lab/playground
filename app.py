@@ -271,7 +271,7 @@ def users_link(table: str, r: dict) -> None:
         bare = strip_parens(r["name"]).strip()
         n = search(con, "products", [("원재료", bare)]).total
         if n:
-            st.button(f"📦 원재료에 '{bare}'가 든 제품 {n:,}건 보기", key=f"users_{table}",
+            st.button(f"📦 원재료에 '{bare}' 들어간 제품 {n:,}건 보기", key=f"users_{table}",
                       on_click=goto, args=("products", "원재료", bare))
         return
     key = row_key(r)
