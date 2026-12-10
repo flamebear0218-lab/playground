@@ -6,6 +6,7 @@ import json
 import lzma
 import pathlib
 import re
+import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -36,7 +37,10 @@ DATE_COLS = {"permit_date"}
 def open_db(xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB) -> sqlite3.Connection:
     """압축 파일을 풀어(처음 한 번, 또는 압축본이 더 새로우면) 연결한다."""
     if not db_path.exists() or db_path.stat().st_mtime < xz_path.stat().st_mtime:
-        db_path.write_bytes(lzma.decompress(xz_path.read_bytes()))
+        tmp = db_path.with_suffix(".tmp")
+        with lzma.open(xz_path) as src, open(tmp, "wb") as dst:  # 조금씩 풀어 메모리를 아낀다
+            shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
+        tmp.replace(db_path)
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
