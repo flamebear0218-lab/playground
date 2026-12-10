@@ -2,6 +2,7 @@
 
 화면 구성(ERP처럼): 왼쪽 메뉴(홈 / 건강기능식품 / 일반식품 / 관리) → 각 기능 화면.
 """
+import base64
 import hmac
 import os
 import re
@@ -19,7 +20,7 @@ from hff.store import GitHubStore, LocalStore
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
-APP_TITLE = "프롬손 포털"
+APP_TITLE = "FromSon Portal"
 APP_SUB = "일반식품·건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
                    layout="wide", initial_sidebar_state="expanded")
@@ -43,7 +44,24 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .hff-brand-sub{font-size:.78rem}
 .hff-user{font-size:.82rem;opacity:.85;margin-top:.4rem}
 /* 위치 표시줄 (홈 > 건강기능식품 > 제품 검색) */
-.hff-crumb{font-size:.85rem;color:#7b8794;margin-bottom:.1rem}
+.st-key-crumb{gap:.35rem !important;margin-bottom:-.4rem}
+.st-key-crumb [data-testid="stPageLink"] a{padding:0;min-height:0;background:none}
+.st-key-crumb [data-testid="stPageLink"] p{font-size:.85rem;color:#7b8794}
+.st-key-crumb [data-testid="stPageLink"] a:hover p{color:#3b5288;text-decoration:underline}
+.st-key-crumb .hff-sep{font-size:.85rem;color:#b4bcc8}
+.st-key-crumb .hff-here{font-size:.85rem;font-weight:700;color:#1f2d4a}
+.st-key-crumb [data-testid="stMarkdownContainer"] p{margin:0;line-height:1.5}
+.st-key-crumb [data-testid="stIconMaterial"]{display:none}
+.st-key-crumb [data-testid="stPageLink"] a span:first-child:has([data-testid="stIconMaterial"]){display:none}
+.st-key-crumb > [data-testid="stElementContainer"]{align-self:center;margin:0}
+.st-key-crumb [data-testid="stPageLink"] a{line-height:1.5;gap:0}
+.st-key-crumb [data-testid="stPageLink"] p{line-height:1.5;margin:0}
+.st-key-crumb [data-testid="stPageLink"],.st-key-crumb [data-testid="stPageLink"] > div,
+.st-key-crumb [data-testid="stPageLink"] a,.st-key-crumb [data-testid="stMarkdown"],
+.st-key-crumb [data-testid="stMarkdownContainer"]{height:auto !important;min-height:0 !important;
+  padding:0 !important;margin:0 !important;display:flex;align-items:center}
+.st-key-crumb p{margin:0 !important;line-height:1.5 !important;font-size:.85rem !important}
+[data-testid="stLogoLink"]{border:none !important;outline:none !important;box-shadow:none !important;background:none !important}
 /* 메인 화면 카드 */
 .hff-card{border:1px solid #e3e8f0;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
@@ -54,6 +72,15 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
   background:#fff;box-shadow:0 6px 24px rgba(31,45,74,.08)}
 .hff-kpi .l{font-size:.8rem;color:#6b7684}
 </style>""", unsafe_allow_html=True)
+
+
+ASSETS = food.ROOT / "assets"
+LOGO_DARK, LOGO_LIGHT, LOGO_MARK = ASSETS / "logo_dark.png", ASSETS / "logo_light.png", ASSETS / "logo_mark.png"
+
+
+@st.cache_data
+def logo_data_uri(path) -> str:
+    return "data:image/png;base64," + base64.b64encode(open(path, "rb").read()).decode()
 
 
 # 데이터 파일 내용이 바뀌면(매주 갱신) 지문이 바뀌고 → 연결·색인을 새로 만든다.
@@ -578,7 +605,7 @@ def current_email() -> str:
 
 def login_screen() -> None:
     contact = secret("contact", default="")  # 연락처는 코드(공개 저장소)가 아니라 Secrets에 둔다
-    st.markdown(f"<div class='hff-login'><h2 style='margin:0'>{APP_TITLE}</h2>"
+    st.markdown(f"<div class='hff-login'><img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' style='height:44px'>"
                 "<p style='color:#4b5563;margin:.8rem 0 .4rem'>관리자에게 사용 권한을 받은 뒤,<br>"
                 "구글 계정으로 로그인해 주세요.</p>"
                 + (f"<p style='color:#8a94a3;font-size:.85rem;margin:0'>문의: {contact}</p>" if contact else "")
@@ -603,12 +630,12 @@ def denied_screen(email: str) -> None:
         c2.button("다른 계정으로 로그인", width="stretch", on_click=st.logout)
 
 
-def admin_unlocked() -> bool:
+def admin_unlocked(title: str) -> bool:
     """관리 메뉴는 관리자라도 비밀번호를 한 번 더 확인한다 (비밀번호는 Streamlit Secrets의 admin_password)."""
     if st.session_state.get("_admin_ok"):
         return True
     pw = secret("admin_password", default=os.environ.get("HFF_ADMIN_PASSWORD", ""))
-    crumb("홈", "관리")
+    crumb("홈", "관리", title)
     st.subheader("관리자 확인")
     if not pw:
         st.warning("관리 비밀번호가 아직 정해지지 않았어요. Streamlit Secrets에 "
@@ -625,7 +652,7 @@ def admin_unlocked() -> bool:
 
 
 def users_page() -> None:
-    if not admin_unlocked():
+    if not admin_unlocked("사용자 관리"):
         return
     crumb("홈", "관리", "사용자 관리")
     st.subheader("사용자 관리")
@@ -708,9 +735,36 @@ def users_page() -> None:
 # ---------- 화면 ----------
 
 def crumb(*parts: str) -> None:
-    st.markdown("<div class='hff-crumb'>" + " › ".join(
-        f"<b>{p}</b>" if i == len(parts) - 1 else p for i, p in enumerate(parts)) + "</div>",
-        unsafe_allow_html=True)
+    """위치 표시줄: 홈 › 건강기능식품 › 제품 검색. 마지막(지금 화면)을 뺀 나머지는 누르면 그 화면으로 간다."""
+    targets = {"홈": HOME, **GROUP_PAGES}
+    with st.container(horizontal=True, gap=None, key="crumb", vertical_alignment="center"):
+        for i, label in enumerate(parts):
+            if i:
+                st.markdown("<span class='hff-sep'>›</span>", unsafe_allow_html=True)
+            if i < len(parts) - 1 and label in targets:
+                st.page_link(targets[label], label=label)
+            else:
+                st.markdown(f"<span class='hff-here'>{label}</span>", unsafe_allow_html=True)
+
+
+def group_page(group: str) -> None:
+    """메뉴 묶음 화면 (예: 건강기능식품): 그 묶음의 기능들을 카드로."""
+    crumb("홈", group)
+    st.title(group)
+    items = [(TABS[t][1], TABS[t][2], PAGES[t]) for t, (g, _, _) in TABS.items() if g == group]
+    if group == "관리":
+        items = [("사용자 관리", "허용한 이메일·권한·접속 기록 관리", USERS_PAGE)]
+    cards(items)
+
+
+def cards(items: list) -> None:
+    cols = st.columns(4)
+    for i, (title, desc, pg) in enumerate(items):
+        with cols[i % 4]:
+            with st.container(border=True):
+                st.markdown(f"<div class='hff-card' style='border:none;padding:0'><h4>{title}</h4>"
+                            f"<p>{desc}</p></div>", unsafe_allow_html=True)
+                st.page_link(pg, label="열기 →")
 
 
 def search_page(table: str) -> None:
@@ -765,7 +819,7 @@ def home_results(q: str) -> None:
 
 def home() -> None:
     crumb("홈")
-    st.title(APP_TITLE)
+    st.image(str(LOGO_LIGHT), width=360)
     st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
     # 통합검색
@@ -811,15 +865,8 @@ def home() -> None:
     for t, (g, _, _) in TABS.items():
         groups.setdefault(g, []).append(t)
     for g, tables in groups.items():
-        st.markdown(f"**{g}**")
-        cols = st.columns(4)
-        for i, t in enumerate(tables):
-            _, title, desc = TABS[t]
-            with cols[i % 4]:
-                with st.container(border=True):
-                    st.markdown(f"<div class='hff-card' style='border:none;padding:0'><h4>{title}</h4>"
-                                f"<p>{desc}</p></div>", unsafe_allow_html=True)
-                    st.page_link(PAGES[t], label="열기 →")
+        st.page_link(GROUP_PAGES[g], label=g)
+        cards([(TABS[t][1], TABS[t][2], PAGES[t]) for t in tables])
 
 
 # 로그인 · 권한 확인
@@ -854,6 +901,12 @@ for t, (g, _, _) in TABS.items():
 USERS_PAGE = st.Page(users_page, title="사용자 관리", icon=":material/group:", url_path="admin-users")
 if ROLE == "admin":
     menu["관리"] = [USERS_PAGE]
+# 묶음 화면(위치 표시줄에서 '건강기능식품'을 누르면 가는 곳). 왼쪽 메뉴에는 안 보이게
+GROUP_SLUG = {"건강기능식품": "health", "일반식품": "food", "관리": "admin"}
+GROUP_PAGES = {g: st.Page(lambda g=g: group_page(g), title=g, url_path=slug, visibility="hidden")
+               for g, slug in GROUP_SLUG.items() if g in menu}
+menu.setdefault("", []).extend(GROUP_PAGES.values())
+st.logo(str(LOGO_DARK), size="large", icon_image=str(LOGO_MARK), link=None)
 
 with st.sidebar:
     if EMAIL:

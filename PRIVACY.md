@@ -1,6 +1,6 @@
-# 개인정보처리방침 — 프롬손 포털
+# 개인정보처리방침 — FromSon Portal (프롬손 포털)
 
-프롬손 포털(https://food-search.streamlit.app)은 식품의약품안전처 식품안전나라 공공데이터를 검색하는 도구입니다.
+FromSon Portal(https://food-search.streamlit.app)은 식품의약품안전처 식품안전나라 공공데이터를 검색하는 도구입니다.
 관리자가 허용한 사람만 쓸 수 있도록 구글 계정으로 로그인합니다.
 
 ## 1. 모으는 정보
