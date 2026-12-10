@@ -329,10 +329,10 @@ st.caption(
     "검색하면 주소창 링크에 검색 조건이 담겨요. 링크를 보내면 같은 결과가 열려요."
 )
 tabs = st.tabs(list(TABS.values()), key="tab", bind="query-params", on_change="rerun")
+# 모든 탭을 매번 그린다: 안 보이는 탭의 검색칸도 있어야 다른 탭으로 옮겨 갈 때 링크에 조건이 담긴다
 for (table, _), t in zip(TABS.items(), tabs):
-    if t.open:
-        with t:
-            tab(table)
+    with t:
+        tab(table)
 
 st.divider()
 st.caption("자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요.")

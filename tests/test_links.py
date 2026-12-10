@@ -33,6 +33,9 @@ def test_row_key():
 def test_functional_raws():
     p = {"raw_materials": "프로바이오틱스, 자일로올리고당 분말(제2009-80호)"}
     assert functional_raws(p) == [("프로바이오틱스", []), ("자일로올리고당 분말(제2009-80호)", ["2009-80"])]
+    # 인정번호가 개별 원재료 칸에만 있는 경우 (실제 데이터에 있음)
+    p2 = {"raw_materials": "프로바이오틱스", "indiv_raw": "유산균, 자일로올리고당 분말(제2009-80호), 자일로(제2009-80호)"}
+    assert functional_raws(p2) == [("프로바이오틱스", []), ("자일로올리고당 분말(제2009-80호)", ["2009-80"])]
 
 
 def test_index_from_samples(con):

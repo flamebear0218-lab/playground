@@ -74,5 +74,13 @@ def row_key(row: dict) -> str | None:
 
 
 def functional_raws(product: dict) -> list[tuple[str, list[str]]]:
-    """제품의 기능성 원재료 목록: [(원료 글, 인정번호 목록)]. 인정번호가 없으면 고시형 원료."""
-    return [(p, recog_keys(p)) for p in split_top(product.get("raw_materials", ""))]
+    """제품의 기능성 원재료 목록: [(원료 글, 인정번호 목록)]. 인정번호가 없으면 고시형 원료.
+    기능성 원재료 칸에 인정번호가 없고 개별 원재료 칸에만 적힌 경우도 있어서, 그 원료도 더한다."""
+    out = [(p, recog_keys(p)) for p in split_top(product.get("raw_materials", ""))]
+    seen = {k for _, ks in out for k in ks}
+    for p in split_top(product.get("indiv_raw", "")):
+        new = [k for k in recog_keys(p) if k not in seen]
+        if new:
+            out.append((p, new))
+            seen.update(new)
+    return out
