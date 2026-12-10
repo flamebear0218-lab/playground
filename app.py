@@ -67,18 +67,27 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .hff-card{border:1px solid #ebe5df;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
-/* 왼쪽 위 로고: 크게, 가운데. 접기 버튼(오른쪽 위)과 겹치지 않게 조금 아래로 */
-[data-testid="stSidebarHeader"]{position:relative;display:flex;justify-content:center;align-items:center;
-  padding:2.4rem 0 .9rem 0 !important;height:auto !important;margin:0 !important;width:100% !important}
-[data-testid="stLogoLink"],[data-testid="stSidebarHeader"] > div:first-child{margin:0 auto !important}
-[data-testid="stSidebarLogo"]{height:4.4rem !important;max-width:none !important;width:auto}
-[data-testid="stSidebarHeader"] [data-testid="stSidebarCollapseButton"]{position:absolute;right:.7rem;top:.7rem}
+/* 왼쪽 위 로고: 메뉴 폭의 정확히 가운데에 고정. 접기 버튼은 오른쪽 위 구석 */
+section[data-testid="stSidebar"] [data-testid="stSidebarContent"]{position:relative}
+[data-testid="stSidebarHeader"]{position:static !important;height:7.6rem !important;padding:0 !important;margin:0 !important}
+[data-testid="stLogoLink"]{position:absolute !important;left:50% !important;top:2.4rem;transform:translateX(-50%);
+  margin:0 !important;padding:0 !important}
+[data-testid="stSidebarLogo"]{height:4.4rem !important;max-width:none !important;width:auto;display:block}
+[data-testid="stSidebarCollapseButton"]{position:absolute !important;right:.35rem !important;top:.35rem !important}
 /* 로고 자리에 겹친 보이지 않는 '홈' 링크 (누르면 새로고침 없이 홈으로) */
-.st-key-logohome{position:absolute !important;top:2.4rem;left:15%;right:15%;height:4.4rem;z-index:1000000;
+.st-key-logohome{position:absolute !important;top:2.4rem;left:50%;transform:translateX(-50%);width:13rem;
+  height:4.4rem;z-index:1000000;
   margin:0 !important;gap:0 !important}
 .st-key-logohome *{width:100% !important;height:100% !important;opacity:0;cursor:pointer;padding:0 !important;
   margin:0 !important}
 .hff-homelogo{height:5.5rem;margin:.2rem 0 .4rem -.3rem;display:block}
+/* 홈 메뉴 묶음 이름 (건강기능식품·일반식품): 메뉴 제목처럼 */
+[class*="st-key-grp_"]{margin-top:1.1rem}
+[class*="st-key-grp_"] [data-testid="stPageLink"] a{padding:.15rem 0 .15rem .7rem;border-left:4px solid #e4572e;
+  border-radius:0;background:none}
+[class*="st-key-grp_"] [data-testid="stPageLink"] p{font-size:1.15rem;font-weight:800;color:#26221f}
+[class*="st-key-grp_"] [data-testid="stPageLink"] a:hover p{color:#e4572e}
+[class*="st-key-grp_"] [data-testid="stIconMaterial"]{display:none}
 .hff-label{font-size:.875rem;margin-bottom:.25rem;color:inherit}
 .hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}
@@ -804,7 +813,7 @@ def users_page() -> None:
         st.markdown("**사용자 추가**")
         c1, c2, c3, c4 = st.columns([3, 2, 1.2, 1], vertical_alignment="bottom")
         email = c1.text_input("이메일", placeholder="name@gmail.com")
-        memo = c2.text_input("메모", placeholder="예: 품질팀 김OO")
+        memo = c2.text_input("메모")
         role = c3.selectbox("권한", ["user", "admin"], format_func=lambda x: "관리자" if x == "admin" else "사용자")
         if c4.form_submit_button("추가", type="primary", width="stretch"):
             try:
@@ -934,7 +943,6 @@ def home_results(q: str) -> None:
 def home() -> None:
     st.markdown(f"<img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' class='hff-homelogo'>",
                 unsafe_allow_html=True)
-    crumb("홈")
     st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
     # 통합검색
@@ -948,6 +956,15 @@ def home() -> None:
     sync_url("home")
     if q.strip(" ,"):
         home_results(q)
+
+    # 메뉴 카드 (묶음 이름은 누르면 그 묶음 화면으로)
+    groups: dict[str, list[str]] = {}
+    for t, (g, _, _) in TABS.items():
+        groups.setdefault(g, []).append(t)
+    for g, tables in groups.items():
+        with st.container(key=f"grp_{GROUP_SLUG[g]}"):
+            st.page_link(GROUP_PAGES[g], label=g)
+        cards([(TABS[t][1], TABS[t][2], PAGES[t]) for t in tables])
 
     # 데이터 현황
     food_n = count(con_for("foods"), "foods") if con_for("foods") else None
@@ -970,15 +987,6 @@ def home() -> None:
             st.warning(f"일반식품 자동 갱신이 {days}일째 멈춰 있어요. 7일을 넘기면 CSV로 다시 만들어야 해요 "
                        "(GitHub → Actions → '일반식품 갱신' 확인).")
     st.caption(f"갱신: 건강기능식품 {_built_at()} (매주 월요일 새벽 3시) · 일반식품 {fm} (매주 월·목 새벽 3시)")
-
-    # 메뉴 카드
-    st.markdown("#### 메뉴")
-    groups: dict[str, list[str]] = {}
-    for t, (g, _, _) in TABS.items():
-        groups.setdefault(g, []).append(t)
-    for g, tables in groups.items():
-        st.page_link(GROUP_PAGES[g], label=g)
-        cards([(TABS[t][1], TABS[t][2], PAGES[t]) for t in tables])
 
 
 # 로그인 · 권한 확인
