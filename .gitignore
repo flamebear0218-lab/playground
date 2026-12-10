@@ -234,3 +234,6 @@ data/food.sqlite
 data/food.sqlite.xz
 data/food.local_version
 data/food.download
+
+# 화면 확인용 캡처 (저장소에 올리지 않음)
+/t[0-9]*_*.png
