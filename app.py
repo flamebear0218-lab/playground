@@ -2,6 +2,7 @@
 
 화면 구성(ERP처럼): 왼쪽 메뉴(홈 / 건강기능식품 / 일반식품 / 관리) → 각 기능 화면.
 """
+import os
 import re
 import threading
 
@@ -9,10 +10,11 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from hff import food
+from hff import access, food, theme
 from hff.highlight import mark
 from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
 from hff.schema import strip_parens
+from hff.store import GitHubStore, LocalStore
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
@@ -20,7 +22,6 @@ APP_TITLE = "일반식품/건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
                    layout="wide", initial_sidebar_state="expanded")
 st.markdown("""<style>
-mark{background:#fff3a3;padding:0 1px;border-radius:2px}
 .hff-text{white-space:pre-wrap;line-height:1.6;margin:0 0 .8rem 0}
 /* 검색칸 안쪽 오른쪽의 동그란 ✕ */
 div[class*="st-key-q_"] input{padding-right:2.4rem}
@@ -35,25 +36,20 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
   white-space:pre-wrap;line-height:1.55;word-break:break-all}
 .hff-cmp th{background:#f6f6f6;text-align:left}
 .hff-cmp td.k{background:#fafafa;font-weight:600;width:9rem}
-/* 왼쪽 메뉴 (ERP 느낌: 짙은 남색) */
-section[data-testid="stSidebar"]{background:#1f2d4a}
-section[data-testid="stSidebar"] *{color:#e8edf7}
-section[data-testid="stSidebar"] [data-testid="stNavSectionHeader"]{color:#9fb3d9 !important;
-  font-weight:700;letter-spacing:.02em;margin-top:.6rem}
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]{border-radius:6px}
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]:hover{background:#2c3d62}
-section[data-testid="stSidebar"] a[aria-current="page"]{background:#3b5288 !important}
-.hff-brand{font-size:1.05rem;font-weight:800;color:#fff;padding:.2rem 0 .1rem}
-.hff-brand-sub{font-size:.78rem;color:#9fb3d9}
+/* 왼쪽 메뉴 색·강조색·글자 크기·모서리는 관리 > 화면 꾸미기(theme.py)에서 */
+.hff-brand{font-size:1.05rem;font-weight:800;padding:.2rem 0 .1rem}
+.hff-brand-sub{font-size:.78rem}
+.hff-user{font-size:.82rem;opacity:.85;margin-top:.4rem}
 /* 위치 표시줄 (홈 > 건강기능식품 > 제품 검색) */
 .hff-crumb{font-size:.85rem;color:#7b8794;margin-bottom:.1rem}
-.hff-crumb b{color:#1f2d4a}
 /* 메인 화면 카드 */
-.hff-card{border:1px solid #e3e8f0;border-radius:10px;padding:1rem 1.1rem;background:#fff;height:100%}
-.hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem;color:#1f2d4a}
+.hff-card{border:1px solid #e3e8f0;padding:1rem 1.1rem;background:#fff;height:100%}
+.hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
-.hff-kpi{border-left:4px solid #3b5288;background:#f5f7fb;border-radius:6px;padding:.6rem .9rem}
-.hff-kpi .n{font-size:1.45rem;font-weight:800;color:#1f2d4a}
+.hff-kpi{background:#f5f7fb;padding:.6rem .9rem}
+.hff-kpi .n{font-size:1.45rem;font-weight:800}
+.hff-login{max-width:460px;margin:8vh auto 0;padding:2rem 2.2rem;border:1px solid #e3e8f0;border-radius:14px;
+  background:#fff;box-shadow:0 6px 24px rgba(31,45,74,.08)}
 .hff-kpi .l{font-size:.8rem;color:#6b7684}
 </style>""", unsafe_allow_html=True)
 
@@ -527,6 +523,213 @@ def tab(table: str) -> None:
     results(table, res, words)
 
 
+# ---------- 설정 · 로그인 · 권한 ----------
+
+def secret(*path, default=None):
+    """Streamlit 비밀값(Secrets) 읽기. 없으면 default."""
+    try:
+        v = st.secrets
+        for k in path:
+            v = v[k]
+        return v
+    except Exception:  # noqa: BLE001 (비밀값 파일이 아예 없을 때도)
+        return default
+
+
+AUTH_ON = secret("auth", "client_id") is not None        # 구글 로그인 설정이 들어 있으면 켜짐
+DEV_USER = os.environ.get("HFF_DEV_USER", "")             # 내 컴퓨터에서 시험할 때만 쓰는 가짜 로그인
+BOOT_ADMINS = [e for e in list(secret("admins", default=[]) or [])
+               + os.environ.get("HFF_ADMINS", "").split(",") if e.strip()]
+
+
+@st.cache_resource
+def get_store():
+    token = secret("store", "token")
+    if token:
+        return GitHubStore(secret("store", "repo", default="flamebear0218-lab/playground-config"), token)
+    return LocalStore(food.ROOT / "data" / "local_store")
+
+
+store = get_store()
+STORE_OK = isinstance(store, GitHubStore)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_users() -> dict:
+    return access.load(store)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def load_theme() -> dict:
+    return theme.merged(store.read(theme.PATH)[0])
+
+
+def current_email() -> str:
+    if AUTH_ON:
+        return (st.user.get("email") or "") if st.user.is_logged_in else ""
+    return DEV_USER
+
+
+def login_screen() -> None:
+    st.markdown(f"<div class='hff-login'><h3 style='margin:0'>{APP_TITLE}</h3>"
+                "<p style='color:#6b7684;margin:.6rem 0 1.2rem'>관리자가 허용한 사람만 쓸 수 있어요.<br>"
+                "구글 계정으로 로그인해 주세요.</p></div>", unsafe_allow_html=True)
+    _, c, _ = st.columns([1, 1, 1])
+    c.button("Google 계정으로 로그인", type="primary", width="stretch", on_click=st.login)
+
+
+def denied_screen(email: str) -> None:
+    st.markdown(f"<div class='hff-login'><h3 style='margin:0'>사용 권한이 없어요</h3>"
+                f"<p style='color:#6b7684;margin:.6rem 0 0'><b>{email}</b> 계정은 아직 허용되지 않았어요.<br>"
+                "아래 버튼으로 관리자에게 사용을 요청할 수 있어요.</p></div>", unsafe_allow_html=True)
+    _, c1, c2, _ = st.columns([1, .9, .9, 1])
+    if c1.button("사용 요청 보내기", type="primary", width="stretch"):
+        try:
+            access.request_access(store, email, st.user.get("name", "") if AUTH_ON else "")
+            load_users.clear()
+            st.success("요청을 보냈어요. 관리자가 허용하면 다시 로그인해 주세요.")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"요청을 저장하지 못했어요: {e}")
+    if AUTH_ON:
+        c2.button("다른 계정으로 로그인", width="stretch", on_click=st.logout)
+
+
+def users_page() -> None:
+    crumb("홈", "관리", "사용자 관리")
+    st.subheader("사용자 관리")
+    st.caption("허용한 이메일만 사이트를 쓸 수 있어요. 구글 계정 이메일로 추가해 주세요.")
+    if not STORE_OK:
+        st.warning("설정 저장소(비공개 저장소)가 연결되지 않았어요. 지금은 서버에만 저장돼서, "
+                   "서버가 다시 켜지면 목록이 사라져요.")
+    data = load_users()
+    me = current_email()
+    if msg := st.session_state.pop("_flash", None):
+        st.success(msg)
+
+    reqs = data.get("requests", [])
+    if reqs:
+        with st.container(border=True):
+            st.markdown(f"**📨 사용 요청 {len(reqs)}건**")
+            for i, r in enumerate(reqs):
+                c0, c1, c2, c3 = st.columns([3, 1, 1, .8], vertical_alignment="center")
+                c0.markdown(f"{r['email']} <span style='color:#888'>{r.get('name', '')} · {r.get('at', '')}</span>",
+                            unsafe_allow_html=True)
+                if c1.button("사용자로 허용", key=f"rq_u_{i}", width="stretch"):
+                    access.add_user(store, r["email"], "user", r.get("name", ""), by=me)
+                    load_users.clear()
+                    st.rerun()
+                if c2.button("관리자로 허용", key=f"rq_a_{i}", width="stretch"):
+                    access.add_user(store, r["email"], "admin", r.get("name", ""), by=me)
+                    load_users.clear()
+                    st.rerun()
+                if c3.button("거절", key=f"rq_x_{i}", width="stretch"):
+                    access.reject_request(store, r["email"], by=me)
+                    load_users.clear()
+                    st.rerun()
+
+    with st.form("add_user", clear_on_submit=True, border=True):
+        st.markdown("**➕ 사용자 추가**")
+        c1, c2, c3, c4 = st.columns([3, 2, 1.2, 1], vertical_alignment="bottom")
+        email = c1.text_input("이메일", placeholder="name@gmail.com")
+        memo = c2.text_input("메모", placeholder="예: 품질팀 김OO")
+        role = c3.selectbox("권한", ["user", "admin"], format_func=lambda x: "관리자" if x == "admin" else "사용자")
+        if c4.form_submit_button("추가", type="primary", width="stretch"):
+            try:
+                access.add_user(store, email, role, memo, by=me)
+                load_users.clear()
+                st.session_state["_flash"] = f"{email} 추가했어요."
+                st.rerun()
+            except Exception as e:  # noqa: BLE001
+                st.error(str(e))
+
+    users = data.get("users", [])
+    if BOOT_ADMINS:
+        st.caption("처음 관리자(설정에 적힌 이메일)는 목록과 상관없이 늘 관리자예요: " + ", ".join(BOOT_ADMINS))
+    if not users:
+        st.info("아직 추가한 사용자가 없어요.")
+        return
+    df = pd.DataFrame([{"email": u["email"], "memo": u.get("memo", ""), "role": u.get("role", "user"),
+                        "active": u.get("active", True), "last_login": u.get("last_login", ""),
+                        "logins": u.get("logins", 0), "added_at": u.get("added_at", ""), "delete": False}
+                       for u in users])
+    edited = st.data_editor(
+        df, hide_index=True, width="stretch", key="users_editor",
+        column_config={
+            "email": st.column_config.TextColumn("이메일", disabled=True),
+            "memo": st.column_config.TextColumn("메모"),
+            "role": st.column_config.SelectboxColumn("권한", options=["user", "admin"], required=True),
+            "active": st.column_config.CheckboxColumn("사용"),
+            "last_login": st.column_config.TextColumn("마지막 접속", disabled=True),
+            "logins": st.column_config.NumberColumn("접속 횟수", disabled=True),
+            "added_at": st.column_config.TextColumn("추가한 날", disabled=True),
+            "delete": st.column_config.CheckboxColumn("삭제"),
+        })
+    st.caption("권한: user = 사용자, admin = 관리자. '사용'을 끄면 로그인해도 못 써요.")
+    if st.button("변경 저장", type="primary"):
+        try:
+            access.save_users(store, edited.to_dict("records"), me=me, boot_admins=BOOT_ADMINS)
+            load_users.clear()
+            st.session_state["_flash"] = "저장했어요."
+            st.rerun()
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+
+
+def theme_page() -> None:
+    crumb("홈", "관리", "화면 꾸미기")
+    st.subheader("화면 꾸미기")
+    st.caption("바꾸면 바로 이 화면에 미리 보여요. [저장]을 눌러야 모든 사람 화면에 적용돼요.")
+    saved = load_theme()
+    if "theme_draft" not in st.session_state:
+        st.session_state["theme_draft"] = dict(saved)
+    d = st.session_state["theme_draft"]
+    left, right = st.columns([1, 1.4], gap="large")
+    with left:
+        with st.container(border=True):
+            st.markdown("**색**")
+            for k in ("menu_bg", "menu_text", "menu_active", "highlight"):
+                d[k] = st.color_picker(theme.LABELS[k], d[k], key=f"th_{k}")
+            st.markdown("**크기·모양**")
+            d["font_scale"] = st.slider(theme.LABELS["font_scale"], 80, 130, d["font_scale"], 5, key="th_font")
+            d["radius"] = st.slider(theme.LABELS["radius"], 0, 20, d["radius"], 1, key="th_radius")
+            d["show_brand"] = st.checkbox(theme.LABELS["show_brand"], d["show_brand"], key="th_brand")
+        c1, c2, c3 = st.columns(3)
+        if c1.button("💾 저장", type="primary", width="stretch", help="모든 사람 화면에 적용"):
+            try:
+                _, sha = store.read(theme.PATH)
+                store.write(theme.PATH, theme.merged(d), sha, f"화면 꾸미기 저장 by {current_email()}")
+                load_theme.clear()
+                st.success("저장했어요. 다른 사람 화면에는 1분 안에 적용돼요.")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"저장하지 못했어요: {e}")
+        if c2.button("되돌리기", width="stretch", help="마지막으로 저장한 모양으로"):
+            st.session_state["theme_draft"] = dict(saved)
+            for k in list(st.session_state):
+                if k.startswith("th_"):
+                    del st.session_state[k]
+            st.rerun()
+        if c3.button("기본값", width="stretch", help="처음 모양으로"):
+            st.session_state["theme_draft"] = dict(theme.DEFAULT)
+            for k in list(st.session_state):
+                if k.startswith("th_"):
+                    del st.session_state[k]
+            st.rerun()
+    with right:
+        st.markdown("**미리 보기**")
+        with st.container(border=True):
+            crumb("홈", "건강기능식품", "제품 검색")
+            k1, k2 = st.columns(2)
+            k1.markdown("<div class='hff-kpi'><div class='n'>46,799</div><div class='l'>건강기능식품 제품</div></div>",
+                        unsafe_allow_html=True)
+            k2.markdown("<div class='hff-kpi'><div class='n'>1,092,375</div><div class='l'>일반식품 제품</div></div>",
+                        unsafe_allow_html=True)
+            st.markdown("<div class='hff-card' style='margin-top:.8rem'><h4>제품 검색 (품목제조신고)</h4>"
+                        "<p>6년근 <mark>홍삼</mark>정 에브리데이 · 면역력 증진·<mark>피로</mark>개선에 도움</p></div>",
+                        unsafe_allow_html=True)
+            st.button("버튼 모양 예시", key="th_sample_btn")
+    st.markdown(theme.css(d), unsafe_allow_html=True)  # 방금 바꾼 값으로 바로 다시 칠하기
+
+
 # ---------- 화면 ----------
 
 def crumb(*parts: str) -> None:
@@ -589,6 +792,12 @@ def home() -> None:
         c.markdown(f"<div class='hff-kpi'><div class='n'>{n}</div><div class='l'>{label}</div></div>",
                    unsafe_allow_html=True)
     fm = f"{food_meta[:4]}-{food_meta[4:6]}-{food_meta[6:]}" if food_meta else "-"
+    if food_meta:
+        import datetime as _dt
+        days = (food.today_kst() - _dt.datetime.strptime(food_meta, "%Y%m%d").date()).days
+        if days >= 3:
+            st.warning(f"일반식품 자동 갱신이 {days}일째 멈춰 있어요. 7일을 넘기면 CSV로 다시 만들어야 해요 "
+                       "(GitHub → Actions → '일반식품 갱신' 확인).")
     st.caption(f"갱신: 건강기능식품 {_built_at()} (매주 월요일) · 일반식품 {fm} (매일 새벽)")
 
     # 메뉴 카드
@@ -608,6 +817,27 @@ def home() -> None:
                     st.page_link(PAGES[t], label="열기 →")
 
 
+# 로그인 · 권한 확인
+ROLE = "open"  # 로그인 설정이 없으면 누구나 (설정을 넣기 전까지 지금처럼)
+if AUTH_ON or DEV_USER:
+    EMAIL = current_email()
+    if not EMAIL:
+        st.markdown(theme.css(load_theme()), unsafe_allow_html=True)
+        login_screen()
+        st.stop()
+    ROLE = access.role_of(load_users(), EMAIL, BOOT_ADMINS)
+    if ROLE is None:
+        denied_screen(EMAIL)
+        st.stop()
+    if not st.session_state.get("_login_recorded"):
+        st.session_state["_login_recorded"] = True
+        try:
+            access.record_login(store, EMAIL)
+        except Exception:  # noqa: BLE001 (기록 실패해도 사이트는 쓸 수 있게)
+            pass
+else:
+    EMAIL = ""
+
 _init_rows()
 
 PAGES = {t: st.Page(lambda t=t: search_page(t), title=TABS[t][1], url_path=t) for t in TABS}
@@ -616,10 +846,23 @@ menu = {"": [HOME]}
 for t, (g, _, _) in TABS.items():
     menu.setdefault(g, []).append(PAGES[t])
 
+USERS_PAGE = st.Page(users_page, title="사용자 관리", icon=":material/group:", url_path="admin-users")
+THEME_PAGE = st.Page(theme_page, title="화면 꾸미기", icon=":material/palette:", url_path="admin-theme")
+if ROLE == "admin":
+    menu["관리"] = [USERS_PAGE, THEME_PAGE]
+
 with st.sidebar:
     st.markdown(f"<div class='hff-brand'>{APP_TITLE}</div><div class='hff-brand-sub'>식품안전나라 공공데이터</div>",
                 unsafe_allow_html=True)
+    if EMAIL:
+        st.markdown(f"<div class='hff-user'>👤 {EMAIL}<br>{'관리자' if ROLE == 'admin' else '사용자'}</div>",
+                    unsafe_allow_html=True)
+        if AUTH_ON:
+            st.button("로그아웃", on_click=st.logout, key="logout")
 page = st.navigation(menu, position="sidebar", expanded=True)
+# 화면 꾸미기: 저장된 모양을 모두에게 (화면 꾸미기 화면에서는 고치는 중인 모양으로 미리 보기)
+st.markdown(theme.css(st.session_state.get("theme_draft") if page is THEME_PAGE and "theme_draft" in st.session_state
+                      else load_theme()), unsafe_allow_html=True)
 
 # 다른 화면으로 가기 (업소 제품 전체 보기, 원료 화면에서 보기 등)
 if "_goto" in st.session_state:
