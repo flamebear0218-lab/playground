@@ -4,6 +4,12 @@ name: 데이터 갱신
 # 호출 횟수: 약 49회 (식품안전나라 하루 한도 300회 안쪽)
 on:
   workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths:
+      - ".github/workflows/update-data.yml"
+      - "scripts/build_db.py"
+      - "hff/schema.py"
   schedule:
     - cron: "17 21 * * 0"   # UTC 일요일 21:17 = 한국 월요일 06:17
 
