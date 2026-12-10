@@ -12,8 +12,9 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from hff import access, food, theme
+from hff import access, food, theme, vocab
 from hff.highlight import mark
+from hff.searchbox import searchbox
 from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
 from hff.schema import strip_parens
 from hff.store import GitHubStore, LocalStore
@@ -66,6 +67,7 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .hff-card{border:1px solid #ebe5df;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
+.hff-label{font-size:.875rem;margin-bottom:.25rem;color:inherit}
 .hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}
 .hff-login{max-width:460px;margin:8vh auto 0;padding:2rem 2.2rem;border:1px solid #ebe5df;border-radius:14px;
@@ -118,6 +120,7 @@ class FoodLoader:
 
     def __init__(self, version: str):
         self.version, self.progress, self.error, self.con = version, 0.0, None, None
+        self.vocab: dict[str, str] = {}  # 일반식품 자동완성 목록 주소 (만들어지면 채워짐)
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
@@ -128,11 +131,70 @@ class FoodLoader:
             self.con = food.open_food()
         except Exception as e:  # noqa: BLE001
             self.error = f"{type(e).__name__}: {e}"
+            return
+        try:  # 자동완성 목록 (몇 초 걸림, 그동안은 추천 없이 검색만)
+            c = food.open_food()
+            raw = vocab.terms_from((r[0] for r in c.execute("SELECT raw FROM foods")), min_count=10)
+            types = vocab.distinct(r[0] for r in c.execute("SELECT food_type FROM foods"))
+            comps = vocab.distinct((r[0] for r in c.execute("SELECT company FROM foods")), min_count=5)
+            v = self.version
+            self.vocab = {"f_raw": vocab.write("f_raw", v, raw), "f_type": vocab.write("f_type", v, types),
+                          "f_company": vocab.write("f_company", v, comps),
+                          "f_all": vocab.write("f_all", v, vocab.merge(raw, types)),
+                          "_raw_top": raw[:6000]}
+        except Exception:  # noqa: BLE001 (추천이 없어도 검색은 된다)
+            pass
 
 
 @st.cache_resource
 def get_food(version: str) -> FoodLoader:
     return FoodLoader(version)
+
+
+@st.cache_resource(show_spinner=False)
+def hff_vocab(version: str) -> dict:
+    c = get_con(version)
+    raw = vocab.terms_from(x for r in c.execute("SELECT raw_materials, indiv_raw, etc_raw, cap_raw FROM products")
+                           for x in r)
+    cats = vocab.distinct(r[0] for r in c.execute("SELECT category FROM products"))
+    shapes_ = vocab.distinct(r[0] for r in c.execute("SELECT shape FROM products"))
+    comps = vocab.distinct(r[0] for r in c.execute("SELECT company FROM products"))
+    names = vocab.distinct(r[0] for r in c.execute("SELECT name FROM notified"))
+    rnames = vocab.distinct(r[0] for t in ("recognized", "individual") for r in c.execute(f"SELECT raw_name FROM {t}"))
+    w = lambda n, words: vocab.write(n, version, words)  # noqa: E731
+    return {"p_raw": w("p_raw", raw), "p_cat": w("p_cat", cats), "p_shape": w("p_shape", shapes_),
+            "p_company": w("p_company", comps), "p_all": w("p_all", vocab.merge(raw, cats)),
+            "n_name": w("n_name", names), "r_name": w("r_name", rnames),
+            "_raw": raw, "_names": names}
+
+
+# (표, 기준) → 자동완성 목록 이름. 없으면 추천 없이 검색만
+FIELD_VOCAB = {
+    ("products", "전체"): "p_all", ("products", "원재료"): "p_raw", ("products", "업소명"): "p_company",
+    ("products", "품목분류"): "p_cat", ("products", "제형"): "p_shape",
+    ("foods", "전체"): "f_all", ("foods", "원재료"): "f_raw", ("foods", "업소명"): "f_company",
+    ("foods", "식품유형"): "f_type",
+    ("notified", "전체"): "n_name", ("notified", "원료명"): "n_name",
+    ("recognized", "전체"): "r_name", ("recognized", "원료명"): "r_name", ("recognized", "업소명"): "p_company",
+    ("individual", "전체"): "r_name", ("individual", "원료명"): "r_name",
+}
+
+
+def vocab_url(table: str, label: str) -> str | None:
+    name = FIELD_VOCAB.get((table, label))
+    if not name:
+        return None
+    if name.startswith("f_"):
+        return food_loader.vocab.get(name) if food_loader else None
+    return hff_vocab(VERSION).get(name)
+
+
+def home_vocab_url() -> str:
+    """통합검색: 건강기능식품 원재료 + 고시형 원료 + (준비됐으면) 일반식품 원재료 자주 쓰는 것."""
+    hv = hff_vocab(VERSION)
+    fv = food_loader.vocab.get("_raw_top", []) if food_loader else []
+    key = VERSION + ("f" + FOOD_VERSION if fv else "")
+    return vocab.write("home", key[:10] + str(len(fv)), vocab.merge(hv["_raw"], hv["_names"], fv))
 
 
 FOOD_VERSION = food.VERSION_FILE.read_text().strip() if food.VERSION_FILE.exists() else ""
@@ -318,6 +380,13 @@ def on_company(table: str, company: str) -> None:
 
 # ---------- 화면 조각 ----------
 
+def on_query(table: str, qkey: str, value: str) -> None:
+    """검색칸에서 확정한 글 → 저장 (화면을 그리기 전에 불림)."""
+    if value != _saved().get(qkey, ""):
+        set_val(qkey, value)
+        _reset_selection(table)
+
+
 def condition_rows(table: str) -> list[tuple[str, str]]:
     conds = []
     rows = list(st.session_state[f"rows_{table}"])
@@ -326,15 +395,15 @@ def condition_rows(table: str) -> list[tuple[str, str]]:
         vis = "visible" if i == 0 else "collapsed"
         fkey, qkey = f"f_{table}_{rid}", f"q_{table}_{rid}"
         restore(fkey, "전체", allowed=list(FIELDS[table]))
-        restore(qkey, "")
         label = c1.selectbox("기준", list(FIELDS[table]), key=fkey, label_visibility=vis)
+        text = _saved().get(qkey, st.session_state.get(qkey, ""))
         with c2:
-            text = st.text_input("검색어", key=qkey, label_visibility=vis)
-        _saved()[fkey], _saved()[qkey] = label, text
-        with c2:
-            if text:
-                st.button("✕", key=f"clr_{table}_{rid}", help="검색어 지우기",
-                          on_click=on_clear, args=(table, rid))
+            if i == 0:
+                st.markdown("<div class='hff-label'>검색어</div>", unsafe_allow_html=True)
+            searchbox(f"sb_{table}_{rid}", text, vocab_url(table, label),
+                      on_submit=lambda v, t=table, k=qkey: on_query(t, k, v))
+        set_val(qkey, text)
+        _saved()[fkey] = label
         if len(rows) > 1:
             c3.button("빼기", key=f"x_{table}_{rid}", on_click=on_remove, args=(table, rid))
         conds.append((label, text))
@@ -821,13 +890,10 @@ def home() -> None:
     # 통합검색
     with st.container(border=True):
         st.markdown("**통합검색**")
-        restore("q_home", "")
-        c1, c2 = st.columns([8, 1], vertical_alignment="bottom")
+        q = _saved().get("q_home", st.session_state.get("q_home", ""))
+        c1, c2 = st.columns([8, 1], vertical_alignment="center")
         with c1:
-            q = st.text_input("통합검색", key="q_home", label_visibility="collapsed")
-            _saved()["q_home"] = q
-            if q:
-                st.button("✕", key="clr_home", help="검색어 지우기", on_click=on_clear_home)
+            searchbox("sb_home", q, home_vocab_url(), label="통합검색", on_submit=lambda v: set_val("q_home", v))
         c2.button("검색", type="primary", width="stretch", key="home_go")  # 엔터로도 찾아진다
     sync_url("home")
     if q.strip(" ,"):
