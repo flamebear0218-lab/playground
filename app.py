@@ -67,6 +67,18 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .hff-card{border:1px solid #ebe5df;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
+/* 왼쪽 위 로고: 크게, 가운데. 접기 버튼(오른쪽 위)과 겹치지 않게 조금 아래로 */
+[data-testid="stSidebarHeader"]{position:relative;display:flex;justify-content:center;align-items:center;
+  padding:2.4rem 0 .9rem 0 !important;height:auto !important;margin:0 !important;width:100% !important}
+[data-testid="stLogoLink"],[data-testid="stSidebarHeader"] > div:first-child{margin:0 auto !important}
+[data-testid="stSidebarLogo"]{height:4.4rem !important;max-width:none !important;width:auto}
+[data-testid="stSidebarHeader"] [data-testid="stSidebarCollapseButton"]{position:absolute;right:.7rem;top:.7rem}
+/* 로고 자리에 겹친 보이지 않는 '홈' 링크 (누르면 새로고침 없이 홈으로) */
+.st-key-logohome{position:absolute !important;top:2.4rem;left:15%;right:15%;height:4.4rem;z-index:1000000;
+  margin:0 !important;gap:0 !important}
+.st-key-logohome *{width:100% !important;height:100% !important;opacity:0;cursor:pointer;padding:0 !important;
+  margin:0 !important}
+.hff-homelogo{height:5.5rem;margin:.2rem 0 .4rem -.3rem;display:block}
 .hff-label{font-size:.875rem;margin-bottom:.25rem;color:inherit}
 .hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}
@@ -883,8 +895,9 @@ def home_results(q: str) -> None:
 
 
 def home() -> None:
+    st.markdown(f"<img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' class='hff-homelogo'>",
+                unsafe_allow_html=True)
     crumb("홈")
-    st.image(str(LOGO_LIGHT), width=260)
     st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
     # 통합검색
@@ -976,6 +989,8 @@ with st.sidebar:
                     unsafe_allow_html=True)
         if AUTH_ON:
             st.button("로그아웃", on_click=st.logout, key="logout")
+    with st.container(key="logohome"):
+        st.page_link(HOME, label="홈으로")
 page = st.navigation(menu, position="sidebar", expanded=True)
 # 화면 모양(색·크기): theme.json에 저장된 값, 없으면 기본값
 st.markdown(theme.css(load_theme()), unsafe_allow_html=True)
