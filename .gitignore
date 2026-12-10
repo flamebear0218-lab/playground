@@ -225,3 +225,6 @@ __marimo__/
 # Secrets / local data
 .streamlit/secrets.toml
 .env
+
+# Local search DB (built from data/hff.sqlite.xz)
+data/hff.sqlite
