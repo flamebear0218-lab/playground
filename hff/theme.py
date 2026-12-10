@@ -53,6 +53,11 @@ section[data-testid="stSidebar"] [data-testid="stNavSectionHeader"]{{opacity:.75
 section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]{{border-radius:6px}}
 section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]:hover{{background:rgba(255,255,255,.08)}}
 section[data-testid="stSidebar"] a[aria-current="page"]{{background:{t['menu_active']} !important}}
+/* 왼쪽 메뉴 안 버튼(로그아웃): 메뉴 색에 어울리게 투명 + 얇은 테두리 */
+section[data-testid="stSidebar"] button{{background:transparent;border:1px solid rgba(255,255,255,.35);
+  color:{t['menu_text']}}}
+section[data-testid="stSidebar"] button:hover{{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.6);
+  color:{t['menu_text']}}}
 .hff-brand{{display:{'block' if t['show_brand'] else 'none'}}}
 .hff-brand-sub{{display:{'block' if t['show_brand'] else 'none'};opacity:.7}}
 .hff-crumb b{{color:{t['menu_bg']}}}

@@ -2,6 +2,7 @@
 
 화면 구성(ERP처럼): 왼쪽 메뉴(홈 / 건강기능식품 / 일반식품 / 관리) → 각 기능 화면.
 """
+import hmac
 import os
 import re
 import threading
@@ -18,7 +19,8 @@ from hff.store import GitHubStore, LocalStore
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
-APP_TITLE = "일반식품/건강기능식품 검색"
+APP_TITLE = "프롬손 포털"
+APP_SUB = "일반식품·건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
                    layout="wide", initial_sidebar_state="expanded")
 st.markdown("""<style>
@@ -115,11 +117,11 @@ def con_for(table: str):
 
 # 표 → (메뉴 묶음, 화면 이름, 설명)
 TABS = {
-    "products": ("건강기능식품", "제품 검색 (품목제조신고)", "건강기능식품 제품의 기능성·섭취방법·원재료·기준규격"),
+    "products": ("건강기능식품", "제품 검색", "건강기능식품 제품의 기능성·섭취방법·원재료·기준규격"),
     "notified": ("건강기능식품", "고시형 원료 (공전)", "고시형 원료의 기능성·1일 섭취량과 공전 기준·규격"),
     "recognized": ("건강기능식품", "기능성 원료 인정현황", "개별인정 원료의 인정 기능성·1일 섭취량"),
     "individual": ("건강기능식품", "개별인정형 원료", "개별인정형 원료의 기능성·섭취량 상하한"),
-    "foods": ("일반식품", "제품 검색 (품목제조보고)", "일반식품 109만 건의 식품유형·원재료·소비기한·용법"),
+    "foods": ("일반식품", "제품 검색", "일반식품 109만 건의 식품유형·원재료·소비기한·용법"),
 }
 COMPARE_MAX = 3
 
@@ -203,7 +205,7 @@ def _init_rows() -> None:
         st.session_state[f"rows_{table}"] = ids or [0]
         st.session_state[f"next_{table}"] = (max(ids) + 1) if ids else 1
     for k, v in st.query_params.items():
-        if re.fullmatch(r"[fq]_\w+_\d+|shape", k):
+        if re.fullmatch(r"[fq]_\w+_\d+|shape|q_home", k):
             _saved()[k] = v
     st.session_state["_ready"] = True
 
@@ -211,7 +213,11 @@ def _init_rows() -> None:
 def sync_url(table: str | None) -> None:
     """지금 화면의 조건을 주소(링크)에 담는다. 기본값인 칸은 빼서 주소를 짧게."""
     params = {}
-    if table:
+    if table == "home":
+        q = st.session_state.get("q_home", "")
+        if q:
+            params["q_home"] = q
+    elif table:
         for rid in st.session_state[f"rows_{table}"]:
             for kind in ("f", "q"):
                 v = st.session_state.get(f"{kind}_{table}_{rid}", DEFAULTS[kind])
@@ -571,9 +577,12 @@ def current_email() -> str:
 
 
 def login_screen() -> None:
-    st.markdown(f"<div class='hff-login'><h3 style='margin:0'>{APP_TITLE}</h3>"
-                "<p style='color:#6b7684;margin:.6rem 0 1.2rem'>관리자가 허용한 사람만 쓸 수 있어요.<br>"
-                "구글 계정으로 로그인해 주세요.</p></div>", unsafe_allow_html=True)
+    contact = secret("contact", default="")  # 연락처는 코드(공개 저장소)가 아니라 Secrets에 둔다
+    st.markdown(f"<div class='hff-login'><h2 style='margin:0'>{APP_TITLE}</h2>"
+                "<p style='color:#4b5563;margin:.8rem 0 .4rem'>관리자에게 사용 권한을 받은 뒤,<br>"
+                "구글 계정으로 로그인해 주세요.</p>"
+                + (f"<p style='color:#8a94a3;font-size:.85rem;margin:0'>문의: {contact}</p>" if contact else "")
+                + "</div>", unsafe_allow_html=True)
     _, c, _ = st.columns([1, 1, 1])
     c.button("Google 계정으로 로그인", type="primary", width="stretch", on_click=st.login)
 
@@ -594,7 +603,30 @@ def denied_screen(email: str) -> None:
         c2.button("다른 계정으로 로그인", width="stretch", on_click=st.logout)
 
 
+def admin_unlocked() -> bool:
+    """관리 메뉴는 관리자라도 비밀번호를 한 번 더 확인한다 (비밀번호는 Streamlit Secrets의 admin_password)."""
+    if st.session_state.get("_admin_ok"):
+        return True
+    pw = secret("admin_password", default=os.environ.get("HFF_ADMIN_PASSWORD", ""))
+    crumb("홈", "관리")
+    st.subheader("관리자 확인")
+    if not pw:
+        st.warning("관리 비밀번호가 아직 정해지지 않았어요. Streamlit Secrets에 "
+                   "admin_password = \"원하는 비밀번호\" 를 넣어 주세요.")
+        return False
+    with st.form("admin_pw", border=True):
+        typed = st.text_input("관리 비밀번호", type="password")
+        if st.form_submit_button("확인", type="primary"):
+            if hmac.compare_digest(typed.encode(), str(pw).encode()):
+                st.session_state["_admin_ok"] = True
+                st.rerun()
+            st.error("비밀번호가 맞지 않아요.")
+    return False
+
+
 def users_page() -> None:
+    if not admin_unlocked():
+        return
     crumb("홈", "관리", "사용자 관리")
     st.subheader("사용자 관리")
     st.caption("허용한 이메일만 사이트를 쓸 수 있어요. 구글 계정 이메일로 추가해 주세요.")
@@ -628,7 +660,7 @@ def users_page() -> None:
                     st.rerun()
 
     with st.form("add_user", clear_on_submit=True, border=True):
-        st.markdown("**➕ 사용자 추가**")
+        st.markdown("**사용자 추가**")
         c1, c2, c3, c4 = st.columns([3, 2, 1.2, 1], vertical_alignment="bottom")
         email = c1.text_input("이메일", placeholder="name@gmail.com")
         memo = c2.text_input("메모", placeholder="예: 품질팀 김OO")
@@ -643,8 +675,6 @@ def users_page() -> None:
                 st.error(str(e))
 
     users = data.get("users", [])
-    if BOOT_ADMINS:
-        st.caption("처음 관리자(설정에 적힌 이메일)는 목록과 상관없이 늘 관리자예요: " + ", ".join(BOOT_ADMINS))
     if not users:
         st.info("아직 추가한 사용자가 없어요.")
         return
@@ -675,61 +705,6 @@ def users_page() -> None:
             st.error(str(e))
 
 
-def theme_page() -> None:
-    crumb("홈", "관리", "화면 꾸미기")
-    st.subheader("화면 꾸미기")
-    st.caption("바꾸면 바로 이 화면에 미리 보여요. [저장]을 눌러야 모든 사람 화면에 적용돼요.")
-    saved = load_theme()
-    if "theme_draft" not in st.session_state:
-        st.session_state["theme_draft"] = dict(saved)
-    d = st.session_state["theme_draft"]
-    left, right = st.columns([1, 1.4], gap="large")
-    with left:
-        with st.container(border=True):
-            st.markdown("**색**")
-            for k in ("menu_bg", "menu_text", "menu_active", "highlight"):
-                d[k] = st.color_picker(theme.LABELS[k], d[k], key=f"th_{k}")
-            st.markdown("**크기·모양**")
-            d["font_scale"] = st.slider(theme.LABELS["font_scale"], 80, 130, d["font_scale"], 5, key="th_font")
-            d["radius"] = st.slider(theme.LABELS["radius"], 0, 20, d["radius"], 1, key="th_radius")
-            d["show_brand"] = st.checkbox(theme.LABELS["show_brand"], d["show_brand"], key="th_brand")
-        c1, c2, c3 = st.columns(3)
-        if c1.button("💾 저장", type="primary", width="stretch", help="모든 사람 화면에 적용"):
-            try:
-                _, sha = store.read(theme.PATH)
-                store.write(theme.PATH, theme.merged(d), sha, f"화면 꾸미기 저장 by {current_email()}")
-                load_theme.clear()
-                st.success("저장했어요. 다른 사람 화면에는 1분 안에 적용돼요.")
-            except Exception as e:  # noqa: BLE001
-                st.error(f"저장하지 못했어요: {e}")
-        if c2.button("되돌리기", width="stretch", help="마지막으로 저장한 모양으로"):
-            st.session_state["theme_draft"] = dict(saved)
-            for k in list(st.session_state):
-                if k.startswith("th_"):
-                    del st.session_state[k]
-            st.rerun()
-        if c3.button("기본값", width="stretch", help="처음 모양으로"):
-            st.session_state["theme_draft"] = dict(theme.DEFAULT)
-            for k in list(st.session_state):
-                if k.startswith("th_"):
-                    del st.session_state[k]
-            st.rerun()
-    with right:
-        st.markdown("**미리 보기**")
-        with st.container(border=True):
-            crumb("홈", "건강기능식품", "제품 검색")
-            k1, k2 = st.columns(2)
-            k1.markdown("<div class='hff-kpi'><div class='n'>46,799</div><div class='l'>건강기능식품 제품</div></div>",
-                        unsafe_allow_html=True)
-            k2.markdown("<div class='hff-kpi'><div class='n'>1,092,375</div><div class='l'>일반식품 제품</div></div>",
-                        unsafe_allow_html=True)
-            st.markdown("<div class='hff-card' style='margin-top:.8rem'><h4>제품 검색 (품목제조신고)</h4>"
-                        "<p>6년근 <mark>홍삼</mark>정 에브리데이 · 면역력 증진·<mark>피로</mark>개선에 도움</p></div>",
-                        unsafe_allow_html=True)
-            st.button("버튼 모양 예시", key="th_sample_btn")
-    st.markdown(theme.css(d), unsafe_allow_html=True)  # 방금 바꾼 값으로 바로 다시 칠하기
-
-
 # ---------- 화면 ----------
 
 def crumb(*parts: str) -> None:
@@ -757,26 +732,56 @@ def _built_at() -> str:
         return "-"
 
 
-def on_home_search(target: str) -> None:
-    q = st.session_state.get("home_q", "").strip()
-    if q:
-        goto(target, "전체", q)
+# 통합검색에서 함께 찾는 곳: 표 → 결과 묶음 이름
+HOME_TABLES = {"products": "건강기능식품 제품", "foods": "일반식품 제품", "notified": "고시형 원료 (공전)"}
+
+
+def on_clear_home() -> None:
+    set_val("q_home", "")
+
+
+def home_results(q: str) -> None:
+    """통합검색: 건강기능식품·일반식품·고시형 원료를 한 번에 찾고, 곳마다 위 5건과 '모두 보기'."""
+    for table, name in HOME_TABLES.items():
+        if con_for(table) is None:
+            st.caption(f"{name}: 데이터를 준비하고 있어요.")
+            continue
+        ver = FOOD_VERSION if table == "foods" else VERSION
+        res = cached_search(ver, table, (("전체", q),), None)
+        with st.container(border=True):
+            c1, c2 = st.columns([5, 1], vertical_alignment="center")
+            c1.markdown(f"**{name}** <span style='color:#6b7684'>{res.total:,}건</span>", unsafe_allow_html=True)
+            if res.total:
+                c2.button("모두 보기 →", key=f"home_all_{table}", on_click=goto, args=(table, "전체", q),
+                          width="stretch")
+                rows = res.rows[:5]
+                if table == "notified":
+                    for r in rows:
+                        r["intake"] = intake_text(r)
+                v = VIEW[table]["list"]
+                st.dataframe(pd.DataFrame([{lab: r.get(c, "") for c, lab in v.items()} for r in rows]),
+                             hide_index=True, width="stretch")
 
 
 def home() -> None:
-    sync_url(None)
     crumb("홈")
     st.title(APP_TITLE)
-    st.caption("식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다. 검색 비용 0원.")
+    st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
-    # 바로 찾기
+    # 통합검색
     with st.container(border=True):
-        st.markdown("**🔎 바로 찾기**")
-        c1, c2, c3 = st.columns([5, 1.4, 1.4], vertical_alignment="bottom")
-        c1.text_input("검색어", key="home_q", label_visibility="collapsed",
-                      placeholder="제품명·원재료·업소명 — 쉼표(,)로 여러 단어")
-        c2.button("건강기능식품에서", on_click=on_home_search, args=("products",), width="stretch")
-        c3.button("일반식품에서", on_click=on_home_search, args=("foods",), width="stretch")
+        st.markdown("**통합검색**")
+        restore("q_home", "")
+        c1, c2 = st.columns([8, 1], vertical_alignment="bottom")
+        with c1:
+            q = st.text_input("통합검색", key="q_home", label_visibility="collapsed")
+            _saved()["q_home"] = q
+            if q:
+                st.button("✕", key="clr_home", help="검색어 지우기", on_click=on_clear_home)
+        c2.button("검색", type="primary", width="stretch", key="home_go")  # 엔터로도 찾아진다
+    sync_url("home")
+    if q.strip(" ,"):
+        home_results(q)
 
     # 데이터 현황
     food_n = count(con_for("foods"), "foods") if con_for("foods") else None
@@ -795,10 +800,10 @@ def home() -> None:
     if food_meta:
         import datetime as _dt
         days = (food.today_kst() - _dt.datetime.strptime(food_meta, "%Y%m%d").date()).days
-        if days >= 3:
+        if days >= 5:  # 월·목에 갱신하므로 5일 넘게 비면 멈춘 것
             st.warning(f"일반식품 자동 갱신이 {days}일째 멈춰 있어요. 7일을 넘기면 CSV로 다시 만들어야 해요 "
                        "(GitHub → Actions → '일반식품 갱신' 확인).")
-    st.caption(f"갱신: 건강기능식품 {_built_at()} (매주 월요일) · 일반식품 {fm} (매일 새벽)")
+    st.caption(f"갱신: 건강기능식품 {_built_at()} (매주 월요일 새벽 3시) · 일반식품 {fm} (매주 월·목 새벽 3시)")
 
     # 메뉴 카드
     st.markdown("#### 메뉴")
@@ -847,22 +852,18 @@ for t, (g, _, _) in TABS.items():
     menu.setdefault(g, []).append(PAGES[t])
 
 USERS_PAGE = st.Page(users_page, title="사용자 관리", icon=":material/group:", url_path="admin-users")
-THEME_PAGE = st.Page(theme_page, title="화면 꾸미기", icon=":material/palette:", url_path="admin-theme")
 if ROLE == "admin":
-    menu["관리"] = [USERS_PAGE, THEME_PAGE]
+    menu["관리"] = [USERS_PAGE]
 
 with st.sidebar:
-    st.markdown(f"<div class='hff-brand'>{APP_TITLE}</div><div class='hff-brand-sub'>식품안전나라 공공데이터</div>",
-                unsafe_allow_html=True)
     if EMAIL:
-        st.markdown(f"<div class='hff-user'>👤 {EMAIL}<br>{'관리자' if ROLE == 'admin' else '사용자'}</div>",
+        st.markdown(f"<div class='hff-user'>{EMAIL} ({'관리자' if ROLE == 'admin' else '사용자'})</div>",
                     unsafe_allow_html=True)
         if AUTH_ON:
             st.button("로그아웃", on_click=st.logout, key="logout")
 page = st.navigation(menu, position="sidebar", expanded=True)
-# 화면 꾸미기: 저장된 모양을 모두에게 (화면 꾸미기 화면에서는 고치는 중인 모양으로 미리 보기)
-st.markdown(theme.css(st.session_state.get("theme_draft") if page is THEME_PAGE and "theme_draft" in st.session_state
-                      else load_theme()), unsafe_allow_html=True)
+# 화면 모양(색·크기): theme.json에 저장된 값, 없으면 기본값
+st.markdown(theme.css(load_theme()), unsafe_allow_html=True)
 
 # 다른 화면으로 가기 (업소 제품 전체 보기, 원료 화면에서 보기 등)
 if "_goto" in st.session_state:
