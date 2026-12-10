@@ -5,6 +5,7 @@
 import base64
 import hmac
 import os
+import pathlib
 import re
 import threading
 
@@ -25,7 +26,7 @@ APP_TITLE = "FromSon"
 APP_SUB = "일반식품·건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
                    layout="wide", initial_sidebar_state="expanded")
-st.markdown("""<style>
+st.markdown(("""<style>
 .hff-text{white-space:pre-wrap;line-height:1.6;margin:0 0 .8rem 0}
 /* 검색칸 안쪽 오른쪽의 동그란 ✕ */
 div[class*="st-key-q_"] input{padding-right:2.4rem}
@@ -67,20 +68,23 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .hff-card{border:1px solid #ebe5df;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
-/* 왼쪽 위 로고: 메뉴 폭의 정확히 가운데에 고정. 접기 버튼은 오른쪽 위 구석 */
+/* 왼쪽 위 로고: Streamlit 기본 로고는 버전마다 구조가 달라 위치가 흔들려서 숨기고(메뉴를 접었을 때 아이콘만 씀),
+   직접 만든 로고 링크를 메뉴 전체 폭의 가운데에 둔다. 누르면 새로고침 없이 홈으로 */
 section[data-testid="stSidebar"] [data-testid="stSidebarContent"]{position:relative}
-[data-testid="stSidebarHeader"]{position:static !important;height:7.6rem !important;padding:0 !important;margin:0 !important}
-[data-testid="stLogoLink"]{position:absolute !important;left:50% !important;top:2.4rem;transform:translateX(-50%);
-  margin:0 !important;padding:0 !important}
-[data-testid="stSidebarLogo"]{height:4.4rem !important;max-width:none !important;width:auto;display:block}
-[data-testid="stSidebarCollapseButton"]{position:absolute !important;right:.35rem !important;top:.35rem !important}
-/* 로고 자리에 겹친 보이지 않는 '홈' 링크 (누르면 새로고침 없이 홈으로) */
-.st-key-logohome{position:absolute !important;top:2.4rem;left:50%;transform:translateX(-50%);width:13rem;
-  height:4.4rem;z-index:1000000;
-  margin:0 !important;gap:0 !important}
-.st-key-logohome *{width:100% !important;height:100% !important;opacity:0;cursor:pointer;padding:0 !important;
-  margin:0 !important}
-.hff-homelogo{height:5.5rem;margin:.2rem 0 .4rem -.3rem;display:block}
+section[data-testid="stSidebar"] [data-testid="stLogoLink"],
+section[data-testid="stSidebar"] [data-testid="stSidebarLogo"]{display:none !important}
+[data-testid="stSidebarHeader"]{height:7.8rem !important;min-height:7.8rem !important}
+[data-testid="stSidebarCollapseButton"]{position:absolute !important;right:.35rem !important;top:.35rem !important;z-index:1000001}
+.st-key-logohome{position:absolute !important;top:2.3rem;left:0 !important;right:0 !important;width:auto !important;
+  height:4.6rem;z-index:1000000;margin:0 !important;padding:0 !important;display:flex !important;
+  align-items:center;justify-content:center}
+.st-key-logohome > div,.st-key-logohome [data-testid="stElementContainer"],.st-key-logohome [data-testid="stPageLink"],
+.st-key-logohome [data-testid="stPageLink"] > div{width:auto !important;margin:0 auto !important;padding:0 !important;
+  display:flex;justify-content:center}
+.st-key-logohome a{display:block !important;width:12.5rem !important;height:4.6rem !important;padding:0 !important;
+  background:url("LOGO_SMALL_URI") center / contain no-repeat !important;border-radius:6px}
+.st-key-logohome a *{opacity:0 !important}
+.hff-homelogo{height:5.2rem;margin:-2.2rem 0 1.6rem -.4rem;display:block}
 /* 홈 메뉴 묶음 이름 (건강기능식품·일반식품): 메뉴 제목처럼 */
 [class*="st-key-grp_"]{margin-top:1.1rem}
 [class*="st-key-grp_"] [data-testid="stPageLink"] a{padding:.15rem 0 .15rem .7rem;border-left:4px solid #e4572e;
@@ -96,7 +100,8 @@ section[data-testid="stSidebar"] [data-testid="stSidebarContent"]{position:relat
 /* 메뉴 카드: 모두 같은 높이, '열기'는 맨 아래 */
 [class*="st-key-card_"]{min-height:10.5rem;justify-content:space-between}
 .hff-kpi .l{font-size:.8rem;color:#6b7684}
-</style>""", unsafe_allow_html=True)
+</style>""").replace("LOGO_SMALL_URI", "data:image/png;base64," + base64.b64encode(
+    (pathlib.Path(__file__).parent / "assets" / "logo_dark_small.png").read_bytes()).decode()), unsafe_allow_html=True)
 
 
 ASSETS = food.ROOT / "assets"
@@ -943,7 +948,6 @@ def home_results(q: str) -> None:
 def home() -> None:
     st.markdown(f"<img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' class='hff-homelogo'>",
                 unsafe_allow_html=True)
-    st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
     # 통합검색
     with st.container(border=True):
