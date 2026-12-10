@@ -8,7 +8,7 @@ import os
 import pathlib
 import urllib.request
 
-SERVICES = ["I0030", "I-0040", "C003", "I-0050"]
+SERVICES = ["I0030", "I-0040", "C003", "I-0050", "I0960", "I2710", "I1250", "C002"]
 BASE = "http://openapi.foodsafetykorea.go.kr/api"
 OUT = pathlib.Path(__file__).resolve().parent.parent / "data" / "samples"
 
