@@ -43,7 +43,6 @@ VIEW = {
         "body": {"functionality": "주된 기능성", "caution": "주의사항"},
     },
 }
-EXAMPLES = {"products": "예: 6년근 홍삼, 피로", "recognized": "예: 혈압", "individual": "예: 갱년기"}
 
 
 def condition_rows(table: str) -> list[tuple[str, str]]:
@@ -54,13 +53,15 @@ def condition_rows(table: str) -> list[tuple[str, str]]:
         st.session_state[f"next_{table}"] = 1
     conds = []
     for i, rid in enumerate(list(st.session_state[key])):
-        c1, c2, c3 = st.columns([1.2, 5, 0.6], vertical_alignment="bottom")
+        c1, c2, c3, c4 = st.columns([1.2, 5, 0.35, 0.6], vertical_alignment="bottom")
         label = c1.selectbox("기준", list(FIELDS[table]), key=f"f_{table}_{rid}",
                              label_visibility="visible" if i == 0 else "collapsed")
-        text = c2.text_input("검색어 — 쉼표(,)로 나누면 모두 포함된 것만", key=f"q_{table}_{rid}",
-                             placeholder=EXAMPLES[table],
+        qkey = f"q_{table}_{rid}"
+        text = c2.text_input("검색어", key=qkey,
                              label_visibility="visible" if i == 0 else "collapsed")
-        if len(st.session_state[key]) > 1 and c3.button("빼기", key=f"x_{table}_{rid}"):
+        c3.button("✕", key=f"clr_{table}_{rid}", help="검색어 지우기",
+                  on_click=lambda k=qkey: st.session_state.update({k: ""}))
+        if len(st.session_state[key]) > 1 and c4.button("빼기", key=f"x_{table}_{rid}"):
             st.session_state[key].remove(rid)
             st.rerun()
         conds.append((label, text))
@@ -122,19 +123,18 @@ def results(table: str, res, words: list[str]) -> None:
 def tab(table: str) -> None:
     conds = condition_rows(table)
     shape = None
-    c1, c2 = st.columns([1.2, 5.6])
     if table == "products":
+        c1, _ = st.columns([1.2, 5.95])
         s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape")
         shape = None if s == "전체" else s
-    syn = c2.toggle("같은 원료 다른 이름도 찾기 (예: 콘드로이친 → 상어연골)", key=f"syn_{table}")
     if not any(t.strip(" ,") for _, t in conds) and not shape:
         return
-    res = search(con, table, conds, shape=shape, use_synonyms=syn)
+    res = search(con, table, conds, shape=shape, use_synonyms=True)  # 같은 원료 다른 이름: 항상 켬
     words = [a for t in res.terms for a in t.alts]
     results(table, res, words)
 
 
-st.title("🔎 건강기능식품 검색")
+st.title("건강기능식품 검색")
 st.caption(
     f"식품안전나라 공공데이터 · 제품 {count(con, 'products'):,}건 · "
     f"고시·인정 원료 {count(con, 'recognized'):,}건 · 개별인정형 {count(con, 'individual'):,}건"
@@ -148,5 +148,4 @@ with t3:
     tab("individual")
 
 st.divider()
-st.caption("자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요. "
-           "엑셀에서 여러 칸을 복사해 붙여 넣으면 쉼표로 나눈 것처럼 찾아요.")
+st.caption("자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요.")
