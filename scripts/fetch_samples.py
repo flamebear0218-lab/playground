@@ -19,6 +19,20 @@ def fetch(key: str, service: str, start: int = 1, end: int = 5) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+# 조건을 붙여 받아 보기: 날짜로 '바뀐 것만' 받을 수 있는지 시험 (식품안전나라 주소 끝에 '/항목=값')
+PROBES = [
+    ("I1250", "CHNG_DT=20261201"),
+    ("C002", "CHNG_DT=20261201"),
+    ("I1250", "PRMS_DT=20261201"),
+]
+
+
+def fetch_probe(key: str, service: str, cond: str) -> dict:
+    url = f"{BASE}/{key}/{service}/json/1/3/{cond}"
+    with urllib.request.urlopen(url, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 def main() -> None:
     key = os.environ.get("FOODSAFETY_API_KEY") or "sample"
     OUT.mkdir(parents=True, exist_ok=True)
@@ -32,6 +46,13 @@ def main() -> None:
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         print(service, "->", list(data)[:3])
+    probes = {}
+    for service, cond in PROBES:
+        try:
+            probes[f"{service} {cond}"] = fetch_probe(key, service, cond)
+        except Exception as e:
+            probes[f"{service} {cond}"] = {"error": f"{type(e).__name__}: {e}".replace(key, "***")}
+    (OUT / "_probes.json").write_text(json.dumps(probes, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
