@@ -728,15 +728,52 @@ def admin_unlocked(title: str) -> bool:
     return False
 
 
+def store_diagnosis() -> None:
+    """설정 저장소 연결 상태를 쉬운 말로 알려 준다 (무엇이 빠졌는지·열쇠가 틀렸는지·권한이 없는지)."""
+    store_sec = secret("store", default=None)
+    if STORE_OK:
+        try:
+            store.read(access.PATH)
+            return  # 연결 잘 됨 → 아무것도 안 보임
+        except Exception as e:  # noqa: BLE001
+            code = getattr(e, "code", None)
+            why = {401: "열쇠(token)가 틀렸거나 기간이 끝났어요. GitHub에서 새로 만들어 Secrets의 token을 바꿔 주세요.",
+                   403: "열쇠(token)가 틀렸거나 권한이 없어요. 열쇠 값을 다시 복사해 넣고, 열쇠 설정에서 "
+                        "Repository access에 playground-config, Permissions의 Contents를 'Read and write'로 해 주세요.",
+                   404: "저장소를 못 찾았어요. 열쇠의 Repository access에 playground-config가 들어 있는지, "
+                        "Secrets의 repo 이름이 flamebear0218-lab/playground-config 인지 확인해 주세요."}.get(
+                code, f"연결 중 오류: {type(e).__name__} {code or ''}")
+            st.error("설정 저장소에 연결하지 못했어요. " + why)
+            return
+    if store_sec is None:
+        top = []
+        try:
+            top = [k for k in st.secrets.keys()]
+        except Exception:  # noqa: BLE001
+            pass
+        nested = [k for k in top if hasattr(secret(k, default=None), "keys") and "token" in secret(k)]
+        msg = ("설정 저장소가 연결되지 않았어요 — Secrets에 **[store]** 부분이 없어요. "
+               "지금은 서버에만 저장돼서, 서버가 다시 켜지면 목록이 사라져요.")
+        if nested:
+            msg += f"  \n(token이 [{nested[0]}] 묶음 안에 들어가 있어요. [store] 제목 아래로 옮겨 주세요.)"
+        st.warning(msg)
+        st.caption("Secrets 맨 아래에 아래 3줄을 넣고 Save 하세요 (큰따옴표 포함).")
+        st.code('[store]\nrepo = "flamebear0218-lab/playground-config"\ntoken = "github_pat_로 시작하는 열쇠"',
+                language="toml")
+        if top:
+            st.caption("지금 Secrets에서 찾은 항목: " + ", ".join(sorted(top)) + "  (값은 보여 주지 않아요)")
+    elif not secret("store", "token"):
+        st.warning("Secrets의 [store] 부분에 **token** 줄이 없어요. "
+                   'token = "github_pat_..." 를 [store] 아래에 넣어 주세요.')
+
+
 def users_page() -> None:
     if not admin_unlocked("사용자 관리"):
         return
     crumb("홈", "관리", "사용자 관리")
     st.subheader("사용자 관리")
     st.caption("허용한 이메일만 사이트를 쓸 수 있어요. 구글 계정 이메일로 추가해 주세요.")
-    if not STORE_OK:
-        st.warning("설정 저장소(비공개 저장소)가 연결되지 않았어요. 지금은 서버에만 저장돼서, "
-                   "서버가 다시 켜지면 목록이 사라져요.")
+    store_diagnosis()
     data = load_users()
     me = current_email()
     if msg := st.session_state.pop("_flash", None):
