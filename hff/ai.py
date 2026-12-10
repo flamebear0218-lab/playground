@@ -19,7 +19,11 @@ from hff.links import intake_text
 from hff.schema import normalize
 from hff.search import search
 
-MODEL = "claude-haiku-5-5"
+MODEL = "claude-haiku-5-5"            # 기본: 바로 답 (가장 싸고 빠름)
+DETAIL_MODEL = "claude-sonnet-5-5"    # 'AI에게 더 자세하게 묻기' (Secrets ai_detail_model 로 Opus 등으로 바꿀 수 있음)
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# 100만 토큰당 달러 (입력, 출력) — 관리자 화면 비용 표시용
+PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 MAX_EVIDENCE = 15
 SNIPPET = 360  # 근거 하나당 글자 수 (AI에 넘기는 양을 줄여 비용 절약)
 
@@ -51,6 +55,7 @@ SYSTEM = """너는 식품의약품안전처 식품안전나라 공공데이터�
 - 자료가 여러 건이면 질문에 가장 맞는 것을 고르고, 필요하면 짧은 목록으로 정리한다.
 - 질병을 고친다·예방한다 같은 표현은 쓰지 않는다. 기능성은 자료의 문구를 그대로 쓴다.
 - 답은 2~6문장 정도. 인사말·맺음말은 쓰지 않는다.
+{detail}
 
 status
 - answer: [자료]로 답할 수 있음. 일부만 있으면 있는 부분만 답하고, 없는 부분은 "자료에 없음"이라고 쓴다.
@@ -197,6 +202,7 @@ class Answer:
     terms: list[str] = field(default_factory=list)
     error: str = ""
     tokens: tuple[int, int] = (0, 0)
+    model: str = MODEL
 
 
 class DailyLimit:
@@ -224,22 +230,47 @@ class DailyLimit:
             return True
 
 
-def ask(client, question: str, evidence: list[Evidence], terms: list[str], limiter: DailyLimit) -> Answer:
-    """근거가 있으면 Haiku에게 묻는다. 근거가 없거나 상한을 넘으면 AI를 부르지 않는다."""
+DETAIL_EXTRA = """
+[자세히 답하기]
+- 질문에 답하려면 무엇을 확인해야 하는지 단계별로 따져 본 뒤, 결론을 먼저 쓰고 이유를 근거와 함께 쓴다.
+- 조건에 따라 답이 달라지면 "~인 경우 가능 / ~인 경우 불가"처럼 조건을 나눠 쓴다.
+- 자료끼리 값이 다르면 그 사실과 각각의 값을 밝힌다.
+- 답은 길어도 되지만(최대 12문장 또는 짧은 목록) [자료] 밖 내용은 여전히 쓰지 않는다."""
+
+
+def system_prompt(detail: bool = False) -> str:
+    return SYSTEM.replace("{detail}", DETAIL_EXTRA if detail else "")
+
+
+def cost_won(model: str, tokens: tuple[int, int], won_per_usd: float = 1450) -> float:
+    pin, pout = PRICES.get(model, PRICES[MODEL])
+    return (tokens[0] * pin + tokens[1] * pout) / 1e6 * won_per_usd
+
+
+def ask(client, question: str, evidence: list[Evidence], terms: list[str], limiter: DailyLimit,
+        detail: bool = False, model: str | None = None) -> Answer:
+    """근거가 있으면 AI에게 묻는다. 근거가 없거나 상한을 넘으면 AI를 부르지 않는다.
+    detail=False: Haiku로 바로 답. detail=True: 상위 모델(Sonnet/Opus)이 단계별로 따져 자세히 답."""
     if not evidence:
         return Answer("not_found", STATUSES["not_found"], terms=terms)
     if not limiter.take():
         return Answer("limit", "오늘 AI 질문 횟수를 다 썼어요. 내일 다시 물어봐 주세요. (검색 결과는 아래에 그대로 보여요)",
                       terms=terms)
     data = "\n".join(f"{e.id} [{e.kind}] {e.text}" for e in evidence)
+    model = model or (DETAIL_MODEL if detail else MODEL)
+    req = dict(
+        model=model,
+        max_tokens=6000 if detail else 1200,
+        system=system_prompt(detail),
+        output_config={"effort": "medium" if detail else "low",
+                       "format": {"type": "json_schema", "schema": SCHEMA}},
+        messages=[{"role": "user", "content": f"[자료]\n{data}\n\n[질문]\n{question}"}],
+    )
     try:
-        resp = client.messages.create(
-            model=MODEL,
-            max_tokens=1200,
-            system=SYSTEM,
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": f"[자료]\n{data}\n\n[질문]\n{question}"}],
-        )
+        if model == MODEL:
+            resp = client.messages.create(**req)
+        else:  # 상위 모델: 안전 판단으로 답을 거절하면 다른 모델이 이어받게 (권장 설정)
+            resp = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **req)
     except Exception as e:  # noqa: BLE001 (요금·연결 문제 등: 검색 결과는 그대로 보여 준다)
         return Answer("error", "AI에 연결하지 못했어요. 잠시 뒤 다시 해 주세요. (검색 결과는 아래에 그대로 보여요)",
                       terms=terms, error=f"{type(e).__name__}: {e}"[:300])
@@ -258,7 +289,7 @@ def ask(client, question: str, evidence: list[Evidence], terms: list[str], limit
     used = [by_id[i] for i in dict.fromkeys(out.get("used", [])) if i in by_id][:5]  # 받지 않은 번호는 버린다
     status = out.get("status") if out.get("status") in STATUSES else "unclear"
     answer = (out.get("answer") or "").strip() or STATUSES.get(status, "")
-    return Answer(status, answer, used=used, terms=terms, tokens=tokens)
+    return Answer(status, answer, used=used, terms=terms, tokens=tokens, model=getattr(resp, "model", model) or model)
 
 
 class DevFakeClient:
@@ -266,9 +297,11 @@ class DevFakeClient:
 
     def __init__(self):
         self.messages = self
+        self.beta = self
 
     def create(self, **kw):
         from types import SimpleNamespace
+        kw.pop("betas", None), kw.pop("fallbacks", None)
         content = kw["messages"][0]["content"]
         first = content.split("\n")[1] if "\n" in content else ""
         eid = first.split(" ")[0] if first else ""

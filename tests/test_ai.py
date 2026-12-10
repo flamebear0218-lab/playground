@@ -11,6 +11,7 @@ class FakeClient:
     def __init__(self, reply=None, stop="end_turn", fail=False):
         self.calls, self.reply, self.stop, self.fail = [], reply, stop, fail
         self.messages = self
+        self.beta = self
 
     def create(self, **kw):
         self.calls.append(kw)
@@ -85,3 +86,20 @@ def test_errors_are_handled():
     bad = FakeClient()
     bad.reply = None
     assert ai.ask(bad, "q?", _ev(), [], ai.DailyLimit(5)).status in ("error", "unclear")
+
+
+def test_detail_uses_bigger_model_with_fallback():
+    client = FakeClient({"status": "answer", "answer": "조건부 가능: …", "used": ["E2"]})
+    a = ai.ask(client, "유산균 주표시면에 써도 돼?", _ev(), [], ai.DailyLimit(5), detail=True)
+    kw = client.calls[0]
+    assert kw["model"] == "claude-sonnet-5-5" and kw["output_config"]["effort"] == "medium"
+    assert kw["betas"] == [ai.FALLBACK_BETA] and kw["fallbacks"] == "default"   # 거절하면 다른 모델이 이어받기
+    assert "[자세히 답하기]" in kw["system"] and "[자세히 답하기]" not in ai.system_prompt(False)
+    assert a.status == "answer" and [e.id for e in a.used] == ["E2"]
+    ai.ask(client, "q?", _ev(), [], ai.DailyLimit(5), detail=True, model="claude-opus-5-5")
+    assert client.calls[1]["model"] == "claude-opus-5-5"
+
+
+def test_cost_won():
+    assert round(ai.cost_won("claude-haiku-5-5", (1_000_000, 0), 1000)) == 100
+    assert round(ai.cost_won("claude-sonnet-5-5", (0, 1_000_000), 1000)) == 10000

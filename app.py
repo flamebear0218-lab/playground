@@ -94,6 +94,7 @@ section[data-testid="stSidebar"] [data-testid="stSidebarLogo"]{display:none !imp
 [class*="st-key-grp_"] [data-testid="stIconMaterial"]{display:none}
 /* AI 답변 칸 */
 .st-key-aibox{border-color:#f0c9b9 !important;background:#fffaf7}
+.st-key-aidetail{border-color:#e4572e !important;background:#fff}
 .hff-ai-tag{font-size:.78rem;color:#9a8f86;margin-left:.4rem;font-weight:400}
 .hff-ai-src{font-size:.82rem;color:#8a8077;margin:.4rem 0 .1rem}
 .hff-ai-kind{font-size:.75rem;color:#e4572e;border:1px solid #f0c9b9;border-radius:4px;padding:0 .3rem;margin-right:.3rem}
@@ -975,14 +976,29 @@ def ai_limiter() -> ai.DailyLimit:
 
 
 @st.cache_resource(show_spinner=False)
+def ai_detail_limiter() -> ai.DailyLimit:
+    try:
+        n = int(secret("ai_detail_daily_limit", default=20))
+    except (TypeError, ValueError):
+        n = 20
+    return ai.DailyLimit(n)
+
+
+def detail_model() -> str:
+    m = str(secret("ai_detail_model", default=ai.DETAIL_MODEL))
+    return m if m in ai.PRICES else ai.DETAIL_MODEL
+
+
+@st.cache_resource(show_spinner=False)
 def ai_saved() -> dict:
     return {}  # (데이터 판, 질문) → (저장 시각, 답)
 
 
-def ai_answer(q: str) -> tuple[ai.Answer, bool]:
+def ai_answer(q: str, detail: bool = False) -> tuple[ai.Answer, bool]:
     """(답, 저장해 둔 답인지). 같은 질문·같은 데이터면 다시 묻지 않는다 (비용 0원)."""
     import time
-    key = (VERSION, FOOD_VERSION, vocab.normalize(q))
+    model = detail_model() if detail else ai.MODEL
+    key = (VERSION, FOOD_VERSION, vocab.normalize(q), model)
     saved = ai_saved()
     hit = saved.get(key)
     if hit and time.time() - hit[0] < AI_TTL:
@@ -990,7 +1006,8 @@ def ai_answer(q: str) -> tuple[ai.Answer, bool]:
     hv = hff_vocab(VERSION)
     terms = ai.extract_terms(q, hv["_raw"] + hv["_names"])
     evidence = ai.gather(con, con_for("foods"), terms)
-    ans = ai.ask(ai_client(), q, evidence, terms, ai_limiter())
+    ans = ai.ask(ai_client(), q, evidence, terms, ai_detail_limiter() if detail else ai_limiter(),
+                 detail=detail, model=model)
     if ans.status in ("answer", "not_in_data", "unclear", "not_found"):
         if len(saved) > 500:
             saved.pop(next(iter(saved)))
@@ -1016,29 +1033,48 @@ def ai_box(q: str) -> None:
             return
         with st.spinner("근거를 찾고 답을 만드는 중…"):
             ans, cached = ai_answer(q)
-        note = ai.STATUSES.get(ans.status, "")
-        if ans.status in ("answer", "not_in_data", "unclear"):
-            st.markdown(ans.text)
-            if ans.status != "answer" and note and note not in ans.text:
-                st.caption(note)
-        else:
-            st.info(ans.text)
-        if ans.used:
-            st.markdown("<div class='hff-ai-src'>근거</div>", unsafe_allow_html=True)
-            for i, e in enumerate(ans.used):
-                c1, c2 = st.columns([6, 1], vertical_alignment="center")
-                c1.markdown(f"<span class='hff-ai-kind'>{e.kind}</span> {mark(e.title, [])}", unsafe_allow_html=True)
-                c2.button("열기", key=f"ai_open_{i}", width="stretch", on_click=goto, args=(e.table, e.field, e.value))
-        bits = []
-        if ans.terms:
-            bits.append("찾은 말: " + ", ".join(ans.terms))
-        if cached:
-            bits.append("저장해 둔 답 (다시 묻지 않아 비용 0원)")
-        bits.append(f"오늘 남은 AI 질문 {ai_limiter().left()}회")
-        if ROLE == "admin" and ans.tokens != (0, 0):
-            won = (ans.tokens[0] * 0.10 + ans.tokens[1] * 0.50) / 1e6 * 1450
-            bits.append(f"이번 질문 약 {won:.1f}원 (입력 {ans.tokens[0]:,} · 출력 {ans.tokens[1]:,} 토큰)")
-        st.caption(" · ".join(bits))
+        show_ai_answer(ans, cached, "fast")
+        # 더 자세하게: 상위 모델이 단계별로 따져 답한다 (비용 더 듦 → 버튼을 눌렀을 때만)
+        if ans.status in ("answer", "not_in_data", "unclear") and ans.used:
+            if st.session_state.get("_ai_detail") != q:
+                name = "Opus" if "opus" in detail_model() else "Sonnet"
+                if st.button(f"AI에게 더 자세하게 묻기 ({name})", key="ai_detail_go",
+                             help="더 똑똑한 AI가 조건·예외까지 단계별로 따져 답해요. 시간이 조금 더 걸려요."):
+                    st.session_state["_ai_detail"] = q
+                    st.rerun()
+            else:
+                with st.container(border=True, key="aidetail"):
+                    st.markdown("**자세한 답변** <span class='hff-ai-tag'>단계별로 따져 본 답 · 참고용</span>",
+                                unsafe_allow_html=True)
+                    with st.spinner("자세히 따져 보는 중… (10~40초)"):
+                        dans, dcached = ai_answer(q, detail=True)
+                    show_ai_answer(dans, dcached, "detail", left=ai_detail_limiter().left())
+
+
+def show_ai_answer(ans: ai.Answer, cached: bool, kind: str, left: int | None = None) -> None:
+    note = ai.STATUSES.get(ans.status, "")
+    if ans.status in ("answer", "not_in_data", "unclear"):
+        st.markdown(ans.text)
+        if ans.status != "answer" and note and note not in ans.text:
+            st.caption(note)
+    else:
+        st.info(ans.text)
+    if ans.used:
+        st.markdown("<div class='hff-ai-src'>근거</div>", unsafe_allow_html=True)
+        for i, e in enumerate(ans.used):
+            c1, c2 = st.columns([6, 1], vertical_alignment="center")
+            c1.markdown(f"<span class='hff-ai-kind'>{e.kind}</span> {mark(e.title, [])}", unsafe_allow_html=True)
+            c2.button("열기", key=f"ai_open_{kind}_{i}", width="stretch", on_click=goto, args=(e.table, e.field, e.value))
+    bits = []
+    if ans.terms and kind == "fast":
+        bits.append("찾은 말: " + ", ".join(ans.terms))
+    if cached:
+        bits.append("저장해 둔 답 (다시 묻지 않아 비용 0원)")
+    bits.append(f"오늘 남은 {'자세한 ' if kind == 'detail' else ''}AI 질문 {ai_limiter().left() if left is None else left}회")
+    if ROLE == "admin" and ans.tokens != (0, 0):
+        bits.append(f"{ans.model} · 이번 질문 약 {ai.cost_won(ans.model, ans.tokens):.1f}원 "
+                    f"(입력 {ans.tokens[0]:,} · 출력 {ans.tokens[1]:,} 토큰)")
+    st.caption(" · ".join(bits))
 
 
 def home() -> None:
