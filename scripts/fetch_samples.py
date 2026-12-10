@@ -44,6 +44,10 @@ def main() -> None:
         except Exception as e:  # 한 서비스가 실패해도 나머지는 계속
             data = {"error": f"{type(e).__name__}: {e}".replace(key, "***")}
         data["_used_key"] = "sample" if key == "sample" else "secret"
+        block = data.get(service) if isinstance(data.get(service), dict) else {}
+        if not block.get("row"):  # 받기 실패(오류 응답)면 예전 샘플을 덮어쓰지 않는다
+            print(service, "-> 실패, 예전 샘플 유지:", str(block.get("RESULT") or data.get("error"))[:120])
+            continue
         (OUT / f"{service}.json").write_text(
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )

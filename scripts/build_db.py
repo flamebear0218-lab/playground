@@ -67,10 +67,11 @@ def fetch_all(key: str, service: str) -> list[dict]:
     return rows
 
 
-def load_samples() -> dict[str, list[dict]]:
+def load_samples(folder: pathlib.Path | None = None) -> dict[str, list[dict]]:
+    folder = folder or ROOT / "data" / "samples"
     out = {}
     for service in SERVICES:
-        data = json.loads((ROOT / "data" / "samples" / f"{service}.json").read_text("utf-8"))
+        data = json.loads((folder / f"{service}.json").read_text("utf-8"))
         out[service] = data[service]["row"]
     return out
 

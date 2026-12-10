@@ -1,0 +1,87 @@
+{
+  "I0960": {
+    "total_count": "4429",
+    "row": [
+      {
+        "PC_KOR_NM": "포도블루베리추출혼합분말(제2019-30호)",
+        "MXMM_VAL": "120",
+        "PRDLST_CD": "E0372500000000",
+        "VALD_END_DT": "99991231",
+        "SORC": "기능성원료인정서(제2019-30호)",
+        "UNIT_NM": "%",
+        "MIMM_VAL": "80",
+        "SPEC_VAL": "80이상 120이하",
+        "SPEC_VAL_SUMUP": "(+)-Catechin 함량(mg/g) : 130 (표시량의 80∼120%)",
+        "T_KOR_NM": "(+)-Catechin",
+        "FNPRT_ITM_NM": "",
+        "VALD_BEGN_DT": "20250211",
+        "TESTITM_CD": "A40151"
+      },
+      {
+        "PC_KOR_NM": "씨제이 히비스커스 등 복합추출물(제2004-7호)",
+        "MXMM_VAL": "",
+        "PRDLST_CD": "E0320800000000",
+        "VALD_END_DT": "99991231",
+        "SORC": "",
+        "UNIT_NM": "mg/g",
+        "MIMM_VAL": "75.0",
+        "SPEC_VAL": "75.0이상",
+        "SPEC_VAL_SUMUP": "75.0이상",
+        "T_KOR_NM": "(+)-allo-hydroxy citric acid lactone",
+        "FNPRT_ITM_NM": "",
+        "VALD_BEGN_DT": "20160331",
+        "TESTITM_CD": "A40128"
+      },
+      {
+        "PC_KOR_NM": "작약추출물등복합물(HT074)(제2020-3호)",
+        "MXMM_VAL": "120",
+        "PRDLST_CD": "E0348600000000",
+        "VALD_END_DT": "99991231",
+        "SORC": "기능성원료인정(제2020-3호)",
+        "UNIT_NM": "%",
+        "MIMM_VAL": "80",
+        "SPEC_VAL": "80이상 120이하",
+        "SPEC_VAL_SUMUP": "1-O-acetylbritannilactone(mg/g) : 2.0(표시량의 80∼120%)",
+        "T_KOR_NM": "1-O-acetylbritannilactone",
+        "FNPRT_ITM_NM": "",
+        "VALD_BEGN_DT": "20200306",
+        "TESTITM_CD": "A40155"
+      },
+      {
+        "PC_KOR_NM": "피엘에이지(PLAG, 1-palmitoyl-2-linoleoyl-3-acetyl-rac-glycerol)(제2013-35호)",
+        "MXMM_VAL": "",
+        "PRDLST_CD": "E0316300000000",
+        "VALD_END_DT": "99991231",
+        "SORC": "",
+        "UNIT_NM": "mg/g",
+        "MIMM_VAL": "980",
+        "SPEC_VAL": "980이상",
+        "SPEC_VAL_SUMUP": "980 이상",
+        "T_KOR_NM": "1-Palmitoyl-2-linoleoyl-3-acetyl-rac-glycerol",
+        "FNPRT_ITM_NM": "",
+        "VALD_BEGN_DT": "20160331",
+        "TESTITM_CD": "X10162"
+      },
+      {
+        "PC_KOR_NM": "피엘에이지(PLAG, 1-palmitoyl-2-linoleoyl-3-acetyl-rac-glycerol)(제2013-35호)",
+        "MXMM_VAL": "",
+        "PRDLST_CD": "E0316300000000",
+        "VALD_END_DT": "99991231",
+        "SORC": "",
+        "UNIT_NM": "mg/g",
+        "MIMM_VAL": "",
+        "SPEC_VAL": "불검출",
+        "SPEC_VAL_SUMUP": "불검출",
+        "T_KOR_NM": "1-Palmitoyl-3-acetyl-rac-glycerol",
+        "FNPRT_ITM_NM": "",
+        "VALD_BEGN_DT": "20160331",
+        "TESTITM_CD": "X10244"
+      }
+    ],
+    "RESULT": {
+      "MSG": "정상처리되었습니다.",
+      "CODE": "INFO-000"
+    }
+  },
+  "_used_key": "secret"
+}

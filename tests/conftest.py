@@ -21,9 +21,10 @@ def _make(rows_by_service, d):
 
 @pytest.fixture(scope="session")
 def con(tmp_path_factory):
-    """data/samples(실제 API 응답 5건씩)로 만든 시험용 검색 파일."""
+    """tests/fixtures(실제 API 응답 5건씩, 고정본)로 만든 시험용 검색 파일.
+    data/samples는 자동 작업이 다시 받아 덮어쓰므로 시험에는 쓰지 않는다."""
     import build_db
-    return _make(build_db.load_samples(), tmp_path_factory.mktemp("db"))
+    return _make(build_db.load_samples(ROOT / "tests" / "fixtures"), tmp_path_factory.mktemp("db"))
 
 
 def _p(no, name, date="20250101", raw="", func="", company="시험회사", shape="정"):
