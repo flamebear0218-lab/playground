@@ -87,3 +87,28 @@ def test_split_terms():
     assert split_terms("홍삼，아연、셀렌") == ["홍삼", "아연", "셀렌"]
     assert split_terms("홍삼, 홍삼") == ["홍삼"]
     assert split_terms("") == []
+
+
+def test_open_db_refreshes_when_data_changes(tmp_path):
+    """압축 파일 내용이 바뀌면, 파일 날짜가 더 옛날이어도 다시 풀어야 한다 (배포 서버에서 실제로 난 오류)."""
+    import lzma
+    import os
+    import sqlite3
+    from hff.search import open_db
+
+    def make(xz, table):
+        raw = tmp_path / "build.sqlite"
+        raw.unlink(missing_ok=True)
+        c = sqlite3.connect(raw)
+        c.execute(f"CREATE TABLE {table} (x)")
+        c.commit()
+        c.close()
+        xz.write_bytes(lzma.compress(raw.read_bytes()))
+
+    xz, db = tmp_path / "d.sqlite.xz", tmp_path / "d.sqlite"
+    make(xz, "old_table")
+    open_db(xz, db).close()
+    make(xz, "new_table")
+    os.utime(xz, (1, 1))  # 압축 파일 날짜를 아주 옛날로
+    names = [r[0] for r in open_db(xz, db).execute("SELECT name FROM sqlite_master")]
+    assert names == ["new_table"]

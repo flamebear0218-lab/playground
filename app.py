@@ -8,7 +8,7 @@ from PIL import Image
 from hff.highlight import mark
 from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
 from hff.schema import strip_parens
-from hff.search import FIELDS, LIMIT, count, open_db, search, shapes
+from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
 st.set_page_config(page_title="건강기능식품 검색", page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
@@ -32,26 +32,32 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 </style>""", unsafe_allow_html=True)
 
 
+# 데이터 파일 내용이 바뀌면(매주 갱신) 지문이 바뀌고 → 연결·색인을 새로 만든다.
+# (지문 없이 저장해 두면 서버가 옛 파일을 계속 붙잡고 있어서, 새 표가 없다는 오류가 났다)
 @st.cache_resource
-def get_con():
+def get_con(version: str):
     return open_db()
 
 
-con = get_con()
+@st.cache_resource
+def get_index(version: str):
+    return RecogIndex(get_con(version))
 
 
 @st.cache_resource
-def get_index():
-    return RecogIndex(con)
+def get_notified(version: str):
+    return NotifiedIndex(get_con(version))
 
 
-@st.cache_resource
-def get_notified():
-    return NotifiedIndex(con)
+@st.cache_data(ttl=600)
+def current_version() -> str:
+    return data_version()  # 10분마다 한 번만 확인
 
 
-idx = get_index()
-nidx = get_notified()
+VERSION = current_version()
+con = get_con(VERSION)
+idx = get_index(VERSION)
+nidx = get_notified(VERSION)
 
 TABS = {"products": "제품 (품목제조신고)", "notified": "고시형 원료 (공전)",
         "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}

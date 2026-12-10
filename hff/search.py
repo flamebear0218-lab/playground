@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import lzma
 import pathlib
@@ -37,13 +38,25 @@ ASC = {"notified"}  # 가나다 순으로 볼 표
 DATE_COLS = {"permit_date"}
 
 
+def data_version(xz_path: pathlib.Path = DB_XZ) -> str:
+    """압축 파일 내용의 지문. 내용이 바뀌면 값이 바뀐다 (파일 날짜는 서버마다 믿을 수 없어서 내용으로 본다)."""
+    h = hashlib.sha1()
+    with open(xz_path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()[:16]
+
+
 def open_db(xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB) -> sqlite3.Connection:
-    """압축 파일을 풀어(처음 한 번, 또는 압축본이 더 새로우면) 연결한다."""
-    if not db_path.exists() or db_path.stat().st_mtime < xz_path.stat().st_mtime:
+    """압축 파일을 풀어 연결한다. 풀어 둔 파일이 없거나, 압축 파일 내용이 바뀌었으면 다시 푼다."""
+    ver = data_version(xz_path)
+    sig = db_path.with_suffix(".version")
+    if not db_path.exists() or not sig.exists() or sig.read_text().strip() != ver:
         tmp = db_path.with_suffix(".tmp")
         with lzma.open(xz_path) as src, open(tmp, "wb") as dst:  # 조금씩 풀어 메모리를 아낀다
             shutil.copyfileobj(src, dst, 4 * 1024 * 1024)
-        tmp.replace(db_path)
+        tmp.replace(db_path)  # 새 파일로 바꿔 끼운다 (이미 열린 옛 연결은 옛 파일을 계속 본다)
+        sig.write_text(ver)
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con

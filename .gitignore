@@ -229,3 +229,4 @@ __marimo__/
 # Local search DB (built from data/hff.sqlite.xz)
 data/hff.sqlite
 data/hff.tmp
+data/hff.version
