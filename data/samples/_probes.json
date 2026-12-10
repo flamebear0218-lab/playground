@@ -1,26 +1,170 @@
 {
-  "I1250 CHNG_DT=20261201": {
+  "I1250 CHNG_DT=20261209": {
     "I1250": {
-      "total_count": "0",
-      "RESULT": {
-        "MSG": "호출일자 기준 최대 7일까지 증분 데이터만 호출할 수 있습니다.",
-        "CODE": "ERROR-303"
-      }
-    }
-  },
-  "C002 CHNG_DT=20261201": {
-    "C002": {
-      "total_count": "0",
-      "RESULT": {
-        "MSG": "호출일자 기준 최대 7일까지 증분 데이터만 호출할 수 있습니다.",
-        "CODE": "ERROR-303"
-      }
-    }
-  },
-  "I1250 PRMS_DT=20261201": {
-    "I1250": {
-      "total_count": "3283",
+      "total_count": "3359",
       "row": [
+        {
+          "PRDLST_REPORT_NO": "19550509001697",
+          "PRMS_DT": "20261014",
+          "LAST_UPDT_DTM": "20261210",
+          "LCNS_NO": "19550509001",
+          "PRDLST_NM": "매일순한진간장Z",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "매일식품주식회사",
+          "PRDLST_DCNM": "혼합간장",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품제조가공업",
+          "DISPOS": "진한 갈색을 띄는 액상제품",
+          "FRMLC_MTRQLT": "서늘하고 건조한 곳에 보관(실온보관) / PE / 스테인레스스틸",
+          "USAGE": "직접 섭취 또는 스프, 소스류, 복합조미식품류, 장류 등에 제조시 첨가하여 사용",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "POG_DAYCNT": "제조일로부터12개월",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        },
+        {
+          "PRDLST_REPORT_NO": "196302550021",
+          "PRMS_DT": "19680321",
+          "LAST_UPDT_DTM": "20261210",
+          "LCNS_NO": "19630255002",
+          "PRDLST_NM": "사카린 사카린나트륨",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "(주)제이엠씨",
+          "PRDLST_DCNM": "사카린나트륨",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품첨가물제조업",
+          "DISPOS": "백색의 결정 또는 결정성 분말",
+          "FRMLC_MTRQLT": "폴리에틸렌",
+          "USAGE": "인공감미제로서 적정 사용",
+          "ETQTY_XPORT_PRDLST_YN": "",
+          "POG_DAYCNT": "유통기한미등록",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        },
+        {
+          "PRDLST_REPORT_NO": "1971022700124",
+          "PRMS_DT": "20060306",
+          "LAST_UPDT_DTM": "20261209",
+          "LCNS_NO": "19710227001",
+          "PRDLST_NM": "동원빵가루",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "(주)효동식품",
+          "PRDLST_DCNM": "곡류가공품",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품제조가공업",
+          "DISPOS": "미황색의 빵가루로 이미,이취가 없음.",
+          "FRMLC_MTRQLT": "폴리에틸렌(내면)",
+          "USAGE": "식품가공(조리)의 원료식품으로 이용.",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "POG_DAYCNT": "12개월(실온)",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        }
+      ],
+      "RESULT": {
+        "MSG": "정상처리되었습니다.",
+        "CODE": "INFO-000"
+      }
+    }
+  },
+  "I1250 CHNG_DT=20261206": {
+    "I1250": {
+      "total_count": "4649",
+      "row": [
+        {
+          "PRDLST_REPORT_NO": "19550509001697",
+          "PRMS_DT": "20261014",
+          "LAST_UPDT_DTM": "20261210",
+          "LCNS_NO": "19550509001",
+          "PRDLST_NM": "매일순한진간장Z",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "매일식품주식회사",
+          "PRDLST_DCNM": "혼합간장",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품제조가공업",
+          "DISPOS": "진한 갈색을 띄는 액상제품",
+          "FRMLC_MTRQLT": "서늘하고 건조한 곳에 보관(실온보관) / PE / 스테인레스스틸",
+          "USAGE": "직접 섭취 또는 스프, 소스류, 복합조미식품류, 장류 등에 제조시 첨가하여 사용",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "POG_DAYCNT": "제조일로부터12개월",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        },
+        {
+          "PRDLST_REPORT_NO": "196302550021",
+          "PRMS_DT": "19680321",
+          "LAST_UPDT_DTM": "20261210",
+          "LCNS_NO": "19630255002",
+          "PRDLST_NM": "사카린 사카린나트륨",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "(주)제이엠씨",
+          "PRDLST_DCNM": "사카린나트륨",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품첨가물제조업",
+          "DISPOS": "백색의 결정 또는 결정성 분말",
+          "FRMLC_MTRQLT": "폴리에틸렌",
+          "USAGE": "인공감미제로서 적정 사용",
+          "ETQTY_XPORT_PRDLST_YN": "",
+          "POG_DAYCNT": "유통기한미등록",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        },
+        {
+          "PRDLST_REPORT_NO": "19690144003181",
+          "PRMS_DT": "20261203",
+          "LAST_UPDT_DTM": "20261208",
+          "LCNS_NO": "19690144003",
+          "PRDLST_NM": "구운미니오징어다리",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "해당없음",
+          "BSSH_NM": "(주)황토식품",
+          "PRDLST_DCNM": "조미건어포",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품제조가공업",
+          "DISPOS": "고유의 색과 향,맛을 가지며, 이미, 이취가 없어야한다",
+          "FRMLC_MTRQLT": "내포장:PP,PE,PET,알루미늄/외포장:골판지(박스)",
+          "USAGE": "간식용,안주용,반찬용",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "POG_DAYCNT": "제조일로부터 12개월",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        }
+      ],
+      "RESULT": {
+        "MSG": "정상처리되었습니다.",
+        "CODE": "INFO-000"
+      }
+    }
+  },
+  "I1250 CHNG_DT=20261204": {
+    "I1250": {
+      "total_count": "6840",
+      "row": [
+        {
+          "PRDLST_REPORT_NO": "19550509001697",
+          "PRMS_DT": "20261014",
+          "LAST_UPDT_DTM": "20261210",
+          "LCNS_NO": "19550509001",
+          "PRDLST_NM": "매일순한진간장Z",
+          "QLITY_MNTNC_TMLMT_DAYCNT": "",
+          "BSSH_NM": "매일식품주식회사",
+          "PRDLST_DCNM": "혼합간장",
+          "CHILD_CRTFC_YN": "",
+          "INDUTY_CD_NM": "식품제조가공업",
+          "DISPOS": "진한 갈색을 띄는 액상제품",
+          "FRMLC_MTRQLT": "서늘하고 건조한 곳에 보관(실온보관) / PE / 스테인레스스틸",
+          "USAGE": "직접 섭취 또는 스프, 소스류, 복합조미식품류, 장류 등에 제조시 첨가하여 사용",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "POG_DAYCNT": "제조일로부터12개월",
+          "HIENG_LNTRT_DVS_NM": "해당없음",
+          "PRODUCTION": "아니오",
+          "PRPOS": ""
+        },
         {
           "PRDLST_REPORT_NO": "196303640012991",
           "PRMS_DT": "20261201",
@@ -60,26 +204,100 @@
           "HIENG_LNTRT_DVS_NM": "해당없음",
           "PRODUCTION": "아니오",
           "PRPOS": ""
+        }
+      ],
+      "RESULT": {
+        "MSG": "정상처리되었습니다.",
+        "CODE": "INFO-000"
+      }
+    }
+  },
+  "C002 CHNG_DT=20261209": {
+    "C002": {
+      "total_count": "3359",
+      "row": [
+        {
+          "RAWMTRL_ORDNO": "1,2,3,4,5,6,7,8,9",
+          "PRDLST_REPORT_NO": "19550509001697",
+          "PRMS_DT": "20261014",
+          "LCNS_NO": "19550509001",
+          "PRDLST_NM": "매일순한진간장Z",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "BSSH_NM": "매일식품주식회사",
+          "PRDLST_DCNM": "혼합간장",
+          "CHNG_DT": "20261210",
+          "RAWMTRL_NM": "산분해간장, 천일염, 정제수, 양조간장원액, 기타과당, 곡류가공품, 곡류가공품, 5-리보뉴클레오티드이나트륨, 안식향산나트륨"
         },
         {
-          "PRDLST_REPORT_NO": "196303640012992",
+          "RAWMTRL_ORDNO": "1",
+          "PRDLST_REPORT_NO": "196302550021",
+          "PRMS_DT": "19680321",
+          "LCNS_NO": "19630255002",
+          "PRDLST_NM": "사카린 사카린나트륨",
+          "ETQTY_XPORT_PRDLST_YN": "",
+          "BSSH_NM": "(주)제이엠씨",
+          "PRDLST_DCNM": "사카린나트륨",
+          "CHNG_DT": "20261210",
+          "RAWMTRL_NM": "삭카린나트륨"
+        },
+        {
+          "RAWMTRL_ORDNO": "1,2,3,4,5,6",
+          "PRDLST_REPORT_NO": "1971022700124",
+          "PRMS_DT": "20060306",
+          "LCNS_NO": "19710227001",
+          "PRDLST_NM": "동원빵가루",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "BSSH_NM": "(주)효동식품",
+          "PRDLST_DCNM": "곡류가공품",
+          "CHNG_DT": "20261209",
+          "RAWMTRL_NM": "밀가루, 포도당, 식물성유지, 효모, 정제소금, 혼합제제"
+        }
+      ],
+      "RESULT": {
+        "MSG": "정상처리되었습니다.",
+        "CODE": "INFO-000"
+      }
+    }
+  },
+  "C002 CHNG_DT=20261204": {
+    "C002": {
+      "total_count": "6772",
+      "row": [
+        {
+          "RAWMTRL_ORDNO": "1,2,3,4,5,6,7,8,9",
+          "PRDLST_REPORT_NO": "19550509001697",
+          "PRMS_DT": "20261014",
+          "LCNS_NO": "19550509001",
+          "PRDLST_NM": "매일순한진간장Z",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "BSSH_NM": "매일식품주식회사",
+          "PRDLST_DCNM": "혼합간장",
+          "CHNG_DT": "20261210",
+          "RAWMTRL_NM": "산분해간장, 천일염, 정제수, 양조간장원액, 기타과당, 곡류가공품, 곡류가공품, 5-리보뉴클레오티드이나트륨, 안식향산나트륨"
+        },
+        {
+          "RAWMTRL_ORDNO": "17,3,2,1",
+          "PRDLST_REPORT_NO": "196303640012991",
           "PRMS_DT": "20261201",
-          "LAST_UPDT_DTM": "20261204",
           "LCNS_NO": "19630364001",
-          "PRDLST_NM": "천연 콜라향 326118",
-          "QLITY_MNTNC_TMLMT_DAYCNT": "해당사항 없음",
+          "PRDLST_NM": "콜라향 326124",
+          "ETQTY_XPORT_PRDLST_YN": "O",
+          "BSSH_NM": "(주)보락",
+          "PRDLST_DCNM": "혼합제제",
+          "CHNG_DT": "20261204",
+          "RAWMTRL_NM": "향료, 혼합제제, 주정, 프로필렌글리콜"
+        },
+        {
+          "RAWMTRL_ORDNO": "17,16,3,2,1",
+          "PRDLST_REPORT_NO": "196303640012993",
+          "PRMS_DT": "20261203",
+          "LCNS_NO": "19630364001",
+          "PRDLST_NM": "프로폴리스향 12554",
+          "ETQTY_XPORT_PRDLST_YN": "O",
           "BSSH_NM": "(주)보락",
           "PRDLST_DCNM": "향료",
-          "CHILD_CRTFC_YN": "",
-          "INDUTY_CD_NM": "식품첨가물제조업",
-          "DISPOS": "무색 ~ 미황색 액체로서 콜라의 맛과 향을 가지고 있다.",
-          "FRMLC_MTRQLT": "PE통",
-          "USAGE": "식품 등의 착향료로 사용한다.",
-          "ETQTY_XPORT_PRDLST_YN": "O",
-          "POG_DAYCNT": "해당사항 없음",
-          "HIENG_LNTRT_DVS_NM": "해당없음",
-          "PRODUCTION": "아니오",
-          "PRPOS": ""
+          "CHNG_DT": "20261204",
+          "RAWMTRL_NM": "합성향료(Ethyl butyrate), 합성향료(Ethyl acetate), 향료, 향료, 프로필렌글리콜"
         }
       ],
       "RESULT": {
