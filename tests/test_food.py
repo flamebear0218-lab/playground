@@ -88,3 +88,42 @@ def test_search_foods(tmp_path):
     assert names(search(con, "foods", [("식품유형", "김치류"), ("제품명", "깍두기")])) == ["깍두기"]
     assert names(search(con, "foods", [("보고번호", "F2")])) == ["깍두기"]
     assert search(con, "foods", [("업소명", "시험 식품")]).total == 2                # 띄어쓰기 무시
+
+
+def test_retry_when_key_in_use(monkeypatch):
+    """식품안전나라가 '현재 접속 중인 인증키'(INFO-500)라고 하면 기다렸다 다시 받는다 (실제로 실패했던 상황)."""
+    import io
+    import json as _json
+
+    import build_food
+
+    answers = [
+        {"I1250": {"RESULT": {"CODE": "INFO-500", "MSG": "현재 접속 중인 인증키입니다."}}},
+        {"I1250": {"RESULT": {"CODE": "INFO-000"}, "total_count": "1", "row": [{"PRDLST_NM": "김치"}]}},
+    ]
+    calls = []
+
+    def fake_urlopen(url, timeout=0):
+        calls.append(url)
+        return io.BytesIO(_json.dumps(answers.pop(0)).encode())
+
+    monkeypatch.setattr(build_food.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(build_food.time, "sleep", lambda s: None)
+    block = build_food.get_block("http://x/KEY/I1250", "KEY", "I1250")
+    assert block["row"] == [{"PRDLST_NM": "김치"}] and len(calls) == 2
+
+
+def test_no_retry_on_real_error(monkeypatch):
+    import io
+    import json as _json
+
+    import build_food
+    import pytest
+
+    def fake_urlopen(url, timeout=0):
+        return io.BytesIO(_json.dumps({"I1250": {"RESULT": {"CODE": "ERROR-303", "MSG": "7일까지"}}}).encode())
+
+    monkeypatch.setattr(build_food.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(build_food.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError, match="ERROR-303"):
+        build_food.get_block("http://x/KEY/I1250", "KEY", "I1250")

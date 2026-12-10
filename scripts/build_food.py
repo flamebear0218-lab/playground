@@ -35,27 +35,39 @@ def api_changed(key: str, service: str, since: str) -> list[dict]:
     rows, start, total, calls = [], 1, None, 0
     while total is None or start <= total:
         url = f"{BASE}/{key}/{service}/json/{start}/{start + PAGE - 1}/CHNG_DT={since}"
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(url, timeout=120) as resp:
-                    block = json.loads(resp.read().decode("utf-8"))[service]
-                break
-            except Exception as e:
-                err = str(e).replace(key, "***")
-                time.sleep(5 * (attempt + 1))
-        else:
-            raise RuntimeError(f"{service} 받기 실패: {err}")
+        block = get_block(url, key, service)
         code = block.get("RESULT", {}).get("CODE")
         if code == "INFO-200":  # 데이터 없음
             break
-        if code != "INFO-000":
-            raise RuntimeError(f"{service} 응답 {code}: {block.get('RESULT', {}).get('MSG')}")
         total = int(block.get("total_count") or 0)
         rows += block.get("row", [])
         calls += 1
         start += PAGE
     print(f"{service}: {since} 이후 바뀐 {len(rows)}건 (호출 {calls}회)")
     return rows
+
+
+RETRY_WAIT = [10, 30, 60, 120, 240]  # 초. '현재 접속 중인 인증키'(INFO-500)는 다른 작업이 끝날 때까지 기다린다
+
+
+def get_block(url: str, key: str, service: str, wait=RETRY_WAIT) -> dict:
+    """한 쪽 받기. 연결 오류나 '현재 접속 중' 응답이면 점점 오래 기다리며 다시 시도한다."""
+    err = ""
+    for pause in [0, *wait]:
+        time.sleep(pause)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as resp:
+                block = json.loads(resp.read().decode("utf-8"))[service]
+        except Exception as e:  # noqa: BLE001
+            err = str(e).replace(key, "***")
+            continue
+        code = block.get("RESULT", {}).get("CODE")
+        if code in ("INFO-000", "INFO-200"):
+            return block
+        err = f"응답 {code}: {block.get('RESULT', {}).get('MSG')}"
+        if code != "INFO-500":  # 기다려도 안 풀리는 오류는 바로 멈춘다
+            break
+    raise RuntimeError(f"{service} 받기 실패: {err}")
 
 
 def download(url: str, path: pathlib.Path) -> None:

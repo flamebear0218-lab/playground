@@ -32,20 +32,24 @@ OUT_XZ = ROOT / "data" / "hff.sqlite.xz"
 
 
 def _get(key: str, service: str, start: int, end: int) -> dict:
+    """한 쪽 받기. '현재 접속 중인 인증키'(INFO-500)나 연결 오류면 점점 오래 기다리며 다시 시도한다."""
     url = f"{BASE}/{key}/{service}/json/{start}/{end}"
     last_err = None
-    for attempt in range(3):
+    for pause in [0, 10, 30, 60, 120, 240]:
+        time.sleep(pause)
         try:
             with urllib.request.urlopen(url, timeout=120) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-            block = body[service]
-            code = block.get("RESULT", {}).get("CODE")
-            if code not in ("INFO-000", "INFO-200"):  # 200 = 데이터 없음
-                raise RuntimeError(f"{service} 응답 코드 {code}: {block.get('RESULT')}")
-            return block
-        except Exception as e:  # 잠깐 쉬었다 다시 시도
+        except Exception as e:  # noqa: BLE001
             last_err = str(e).replace(key, "***")
-            time.sleep(5 * (attempt + 1))
+            continue
+        block = body[service]
+        code = block.get("RESULT", {}).get("CODE")
+        if code in ("INFO-000", "INFO-200"):  # 200 = 데이터 없음
+            return block
+        last_err = f"응답 코드 {code}: {block.get('RESULT')}"
+        if code != "INFO-500":
+            break
     raise RuntimeError(f"{service} {start}-{end} 받기 실패: {last_err}")
 
 

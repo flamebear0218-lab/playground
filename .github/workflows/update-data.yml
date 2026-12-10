@@ -16,6 +16,11 @@ on:
 permissions:
   contents: write
 
+# 식품안전나라는 같은 키를 동시에 두 곳에서 쓰면 막는다 → 키를 쓰는 작업은 한 줄로 서서 하나씩
+concurrency:
+  group: foodsafety-api
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
