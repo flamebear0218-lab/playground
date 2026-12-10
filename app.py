@@ -183,10 +183,18 @@ def set_val(key: str, value: str) -> None:
     _saved()[key] = value
 
 
-def restore(key: str, default: str) -> None:
-    """화면에 칸을 만들기 전에: 적어 둔 값이 있으면 되살린다."""
-    if key not in st.session_state:
-        st.session_state[key] = _saved().get(key, default)
+def restore(key: str, default: str, allowed=None) -> None:
+    """화면에 칸을 만들기 전에: 적어 둔 값이 있으면 되살린다.
+    (화면을 옮기면 Streamlit이 칸 값을 지우면서 이름만 남겨 둘 때가 있다 → '있는지'가 아니라 '꺼내지는지'로 본다)"""
+    try:
+        value = st.session_state[key]
+    except KeyError:
+        value = None
+    if value is None or (allowed is not None and value not in allowed):
+        value = _saved().get(key, default)
+        if allowed is not None and value not in allowed:  # 링크에 이상한 값이 있으면
+            value = default
+        st.session_state[key] = value
 
 
 def _init_rows() -> None:
@@ -285,10 +293,8 @@ def condition_rows(table: str) -> list[tuple[str, str]]:
         c1, c2, c3 = st.columns([1.2, 5.35, 0.6], vertical_alignment="bottom")
         vis = "visible" if i == 0 else "collapsed"
         fkey, qkey = f"f_{table}_{rid}", f"q_{table}_{rid}"
-        restore(fkey, "전체")
+        restore(fkey, "전체", allowed=list(FIELDS[table]))
         restore(qkey, "")
-        if st.session_state[fkey] not in FIELDS[table]:  # 링크에 이상한 값이 있으면
-            st.session_state[fkey] = "전체"
         label = c1.selectbox("기준", list(FIELDS[table]), key=fkey, label_visibility=vis)
         with c2:
             text = st.text_input("검색어", key=qkey, label_visibility=vis)
@@ -506,9 +512,7 @@ def tab(table: str) -> None:
     shape = None
     c1, c2, _ = st.columns([1.2, 1.2, 4.75], vertical_alignment="bottom")
     if table == "products":
-        restore("shape", "전체")
-        if st.session_state["shape"] not in ["전체"] + shapes(con):
-            st.session_state["shape"] = "전체"
+        restore("shape", "전체", allowed=["전체"] + shapes(con))
         s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape")
         _saved()["shape"] = s
         shape = None if s == "전체" else s
