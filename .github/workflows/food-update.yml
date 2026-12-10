@@ -15,6 +15,7 @@ on:
     paths:
       - ".github/workflows/food-update.yml"
       - "scripts/build_food.py"
+      - "hff/food.py"
 
 permissions:
   contents: write
@@ -41,6 +42,8 @@ jobs:
         run: |
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "$MODE" ]; then MODE=update; fi
+          # 코드가 바뀌어 올라온 경우(칸 추가 등)는 새로 만든다
+          if [ "${{ github.event_name }}" = "push" ]; then MODE=full; fi
           # 검색 파일이 아직 없으면 처음이므로 full
           if ! gh release view food-db >/dev/null 2>&1; then MODE=full; fi
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"

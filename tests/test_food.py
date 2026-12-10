@@ -20,7 +20,7 @@ def _p(no, name, typ="김치류", date="20250101", company="시험식품"):
 
 def _r(no, raw, name="", date="20250101"):
     return {"PRDLST_REPORT_NO": no, "PRDLST_NM": name, "BSSH_NM": "시험식품", "PRDLST_DCNM": "김치류",
-            "PRMS_DT": date, "RAWMTRL_NM": raw, "CHNG_DT": "20250101"}
+            "PRMS_DT": date, "RAWMTRL_NM": raw, "RAWMTRL_ORDNO": "1,2,3", "CHNG_DT": "20250101"}
 
 
 def make(tmp_path):
@@ -41,7 +41,7 @@ def test_build_joins_products_and_raws(tmp_path):
     r = get(con, "F1")
     assert (r["name"], r["food_type"], r["raw"]) == ("포기김치", "김치류", "배추(국산), 고춧가루, 젓갈")
     assert "|배추,고춧가루,젓갈|" in r["s_raw"]          # 괄호 뺀 꼴도 검색 칸에
-    assert "usage" not in r                              # 크기 때문에 뺀 칸
+    assert r["usage"] == "그대로 섭취"
 
 
 def test_product_update_keeps_raw(tmp_path):
@@ -49,6 +49,7 @@ def test_product_update_keeps_raw(tmp_path):
     food.upsert_products(con, [_p("F1", "포기김치 (리뉴얼)")])  # 제품 정보만 바뀜
     r = get(con, "F1")
     assert r["name"] == "포기김치 (리뉴얼)" and r["raw"] == "배추(국산), 고춧가루, 젓갈"
+    assert r["raw_order"] == "1,2,3"                     # 원재료 순번도 그대로
     assert "포기김치(리뉴얼)" in r["s_name"]
 
 

@@ -22,11 +22,15 @@ I1250_COLS = {
     "PRDLST_DCNM": "food_type",          # 식품유형
     "PRMS_DT": "permit_date",            # 보고일자
     "POG_DAYCNT": "shelf_life",          # 소비기한
+    "USAGE": "usage",                    # 용법
+    "DISPOS": "dispos",                  # 성상
+    "FRMLC_MTRQLT": "packaging",         # 포장재질
+    "INDUTY_CD_NM": "industry",          # 업종
 }
-# 용법·성상·포장재질·업종·원재료 순번은 뺐다: 108만 건이라 파일이 1.3GB가 되어 무료 서버에 너무 크다.
 # C002 항목 → 우리 칸 (같은 보고번호의 원재료)
 C002_COLS = {
     "RAWMTRL_NM": "raw",                 # 원재료 (', '로 이어짐)
+    "RAWMTRL_ORDNO": "raw_order",        # 원재료 순번
 }
 COLS = list(I1250_COLS.values()) + list(C002_COLS.values())
 
@@ -58,10 +62,10 @@ def upsert_products(con: sqlite3.Connection, rows: Iterable[dict]) -> int:
         rec = {ours: (r.get(api) or "").strip() for api, ours in I1250_COLS.items()}
         if not rec["report_no"]:
             continue
-        old = con.execute("SELECT raw FROM foods WHERE report_no=?",
+        old = con.execute("SELECT raw, raw_order FROM foods WHERE report_no=?",
                           (rec["report_no"],)).fetchone()
         if old:
-            rec.update(raw=old[0] or "")
+            rec.update(raw=old[0] or "", raw_order=old[1] or "")
         _write(con, rec)
         n += 1
     return n

@@ -76,6 +76,10 @@ def build(rows_by_service: dict[str, list[dict]], db_path: pathlib.Path) -> None
     create_tables(con)
     for service, rows in rows_by_service.items():
         insert_rows(con, service, rows)
+    import datetime as _dt
+    con.execute("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)")
+    kst = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=9)))
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('built_at', ?)", (kst.strftime("%Y-%m-%d %H:%M"),))
     con.commit()
     con.execute("VACUUM")
     con.close()

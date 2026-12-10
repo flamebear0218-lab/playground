@@ -1,0 +1,21 @@
+name: 사이트 깨워 두기
+
+# Streamlit 무료 앱은 한동안 접속이 없으면 잠든다 → 5시간마다 대신 들어가서 깨워 둔다.
+on:
+  schedule:
+    - cron: "23 */5 * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 브라우저 준비
+        run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: 사이트 열어 보기
+        run: python scripts/keep_awake.py

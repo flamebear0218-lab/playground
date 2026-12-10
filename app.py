@@ -1,4 +1,7 @@
-"""건강기능식품 검색 — 식품안전나라 공공데이터 (검색은 저장된 파일에서, 비용 0원)."""
+"""일반식품/건강기능식품 검색 — 식품안전나라 공공데이터 (검색은 저장된 파일에서, 비용 0원).
+
+화면 구성(ERP처럼): 왼쪽 메뉴(홈 / 건강기능식품 / 일반식품 / 관리) → 각 기능 화면.
+"""
 import re
 import threading
 
@@ -13,8 +16,9 @@ from hff.schema import strip_parens
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
-st.set_page_config(page_title="건강기능식품 검색", page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
-                   layout="wide")
+APP_TITLE = "일반식품/건강기능식품 검색"
+st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
+                   layout="wide", initial_sidebar_state="expanded")
 st.markdown("""<style>
 mark{background:#fff3a3;padding:0 1px;border-radius:2px}
 .hff-text{white-space:pre-wrap;line-height:1.6;margin:0 0 .8rem 0}
@@ -31,6 +35,26 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
   white-space:pre-wrap;line-height:1.55;word-break:break-all}
 .hff-cmp th{background:#f6f6f6;text-align:left}
 .hff-cmp td.k{background:#fafafa;font-weight:600;width:9rem}
+/* 왼쪽 메뉴 (ERP 느낌: 짙은 남색) */
+section[data-testid="stSidebar"]{background:#1f2d4a}
+section[data-testid="stSidebar"] *{color:#e8edf7}
+section[data-testid="stSidebar"] [data-testid="stNavSectionHeader"]{color:#9fb3d9 !important;
+  font-weight:700;letter-spacing:.02em;margin-top:.6rem}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]{border-radius:6px}
+section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]:hover{background:#2c3d62}
+section[data-testid="stSidebar"] a[aria-current="page"]{background:#3b5288 !important}
+.hff-brand{font-size:1.05rem;font-weight:800;color:#fff;padding:.2rem 0 .1rem}
+.hff-brand-sub{font-size:.78rem;color:#9fb3d9}
+/* 위치 표시줄 (홈 > 건강기능식품 > 제품 검색) */
+.hff-crumb{font-size:.85rem;color:#7b8794;margin-bottom:.1rem}
+.hff-crumb b{color:#1f2d4a}
+/* 메인 화면 카드 */
+.hff-card{border:1px solid #e3e8f0;border-radius:10px;padding:1rem 1.1rem;background:#fff;height:100%}
+.hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem;color:#1f2d4a}
+.hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
+.hff-kpi{border-left:4px solid #3b5288;background:#f5f7fb;border-radius:6px;padding:.6rem .9rem}
+.hff-kpi .n{font-size:1.45rem;font-weight:800;color:#1f2d4a}
+.hff-kpi .l{font-size:.8rem;color:#6b7684}
 </style>""", unsafe_allow_html=True)
 
 
@@ -63,7 +87,7 @@ nidx = get_notified(VERSION)
 
 
 class FoodLoader:
-    """일반식품 검색 파일(압축 77MB)을 뒤에서 받아 푼다. 그동안 다른 탭은 그대로 쓸 수 있다."""
+    """일반식품 검색 파일(압축 77MB)을 뒤에서 받아 푼다. 그동안 다른 메뉴는 그대로 쓸 수 있다."""
 
     def __init__(self, version: str):
         self.version, self.progress, self.error, self.con = version, 0.0, None, None
@@ -93,8 +117,14 @@ def con_for(table: str):
         return food_loader.con if food_loader else None
     return con
 
-TABS = {"products": "제품 (품목제조신고)", "notified": "고시형 원료 (공전)",
-        "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료", "foods": "일반식품"}
+# 표 → (메뉴 묶음, 화면 이름, 설명)
+TABS = {
+    "products": ("건강기능식품", "제품 검색 (품목제조신고)", "건강기능식품 제품의 기능성·섭취방법·원재료·기준규격"),
+    "notified": ("건강기능식품", "고시형 원료 (공전)", "고시형 원료의 기능성·1일 섭취량과 공전 기준·규격"),
+    "recognized": ("건강기능식품", "기능성 원료 인정현황", "개별인정 원료의 인정 기능성·1일 섭취량"),
+    "individual": ("건강기능식품", "개별인정형 원료", "개별인정형 원료의 기능성·섭취량 상하한"),
+    "foods": ("일반식품", "제품 검색 (품목제조보고)", "일반식품 109만 건의 식품유형·원재료·소비기한·용법"),
+}
 COMPARE_MAX = 3
 
 # 표마다: 목록에 보일 칸, 상세에 보일 칸
@@ -123,8 +153,9 @@ VIEW = {
         "list": {"name": "제품명", "company": "업소명", "food_type": "식품유형", "permit_date": "보고일자"},
         "title": lambda r: r["name"],
         "meta": {"report_no": "품목제조보고번호", "food_type": "식품유형", "permit_date": "보고일자",
-                 "shelf_life": "소비기한"},
-        "body": {"raw": "원재료"},
+                 "shelf_life": "소비기한", "industry": "업종"},
+        "body": {"raw": "원재료", "raw_order": "원재료 순번", "usage": "용법", "dispos": "성상",
+                 "packaging": "포장재질"},
     },
     "notified": {
         "list": {"name": "원료명", "intake": "1일 섭취량", "functionality": "주된 기능성"},
@@ -137,10 +168,29 @@ VIEW = {
 
 
 # ---------- 화면 상태 (조건 줄) ----------
-# 검색칸·기준·제형·탭은 주소(링크)에 저장된다 → 링크를 보내면 같은 검색이 열린다.
+# 검색칸·기준·제형은 주소(링크)에 저장된다 → 링크를 보내면 같은 검색이 열린다.
+# 값은 '_saved'에도 따로 적어 둔다: 메뉴로 다른 화면에 갔다 와도 조건이 남게 (화면에 없는 칸은 지워지기 때문).
+
+DEFAULTS = {"f": "전체", "q": "", "shape": "전체"}
+
+
+def _saved() -> dict:
+    return st.session_state.setdefault("_saved", {})
+
+
+def set_val(key: str, value: str) -> None:
+    st.session_state[key] = value
+    _saved()[key] = value
+
+
+def restore(key: str, default: str) -> None:
+    """화면에 칸을 만들기 전에: 적어 둔 값이 있으면 되살린다."""
+    if key not in st.session_state:
+        st.session_state[key] = _saved().get(key, default)
+
 
 def _init_rows() -> None:
-    """처음 열 때: 링크에 담긴 조건 줄 번호대로 줄을 만든다."""
+    """처음 열 때: 링크에 담긴 조건을 읽는다."""
     if st.session_state.get("_ready"):
         return
     for table in TABS:
@@ -148,12 +198,30 @@ def _init_rows() -> None:
                       for m in [re.fullmatch(rf"[fq]_{table}_(\d+)", k)] if m})
         st.session_state[f"rows_{table}"] = ids or [0]
         st.session_state[f"next_{table}"] = (max(ids) + 1) if ids else 1
+    for k, v in st.query_params.items():
+        if re.fullmatch(r"[fq]_\w+_\d+|shape", k):
+            _saved()[k] = v
     st.session_state["_ready"] = True
 
 
+def sync_url(table: str | None) -> None:
+    """지금 화면의 조건을 주소(링크)에 담는다. 기본값인 칸은 빼서 주소를 짧게."""
+    params = {}
+    if table:
+        for rid in st.session_state[f"rows_{table}"]:
+            for kind in ("f", "q"):
+                v = st.session_state.get(f"{kind}_{table}_{rid}", DEFAULTS[kind])
+                if v != DEFAULTS[kind]:
+                    params[f"{kind}_{table}_{rid}"] = v
+        if table == "products" and st.session_state.get("shape", "전체") != "전체":
+            params["shape"] = st.session_state["shape"]
+    if dict(st.query_params) != params:
+        st.query_params.from_dict(params)
+
+
 def _clear_row(table: str, rid: int) -> None:
-    st.session_state[f"q_{table}_{rid}"] = ""
-    st.session_state[f"f_{table}_{rid}"] = "전체"
+    set_val(f"q_{table}_{rid}", "")
+    set_val(f"f_{table}_{rid}", "전체")
 
 
 def _reset_selection(table: str) -> None:
@@ -161,7 +229,7 @@ def _reset_selection(table: str) -> None:
 
 
 def on_clear(table: str, rid: int) -> None:
-    st.session_state[f"q_{table}_{rid}"] = ""
+    set_val(f"q_{table}_{rid}", "")
     _reset_selection(table)
 
 
@@ -177,14 +245,14 @@ def on_add(table: str) -> None:
     st.session_state[f"next_{table}"] = rid + 1
 
 
-def on_reset() -> None:
-    """전체 초기화: 모든 탭의 조건·제형·선택을 처음 상태로."""
-    for table in TABS:
-        for rid in st.session_state[f"rows_{table}"]:
-            _clear_row(table, rid)
-        st.session_state[f"rows_{table}"] = st.session_state[f"rows_{table}"][:1]
-        _reset_selection(table)
-    st.session_state["shape"] = "전체"
+def on_reset(table: str) -> None:
+    """이 화면 초기화: 조건·제형·선택을 처음 상태로."""
+    for rid in st.session_state[f"rows_{table}"]:
+        _clear_row(table, rid)
+    st.session_state[f"rows_{table}"] = st.session_state[f"rows_{table}"][:1]
+    _reset_selection(table)
+    if table == "products":
+        set_val("shape", "전체")
 
 
 def goto(table: str, label: str, query: str) -> None:
@@ -195,15 +263,16 @@ def goto(table: str, label: str, query: str) -> None:
         _clear_row(table, rid)
     first = st.session_state[f"rows_{table}"][0]
     st.session_state[f"rows_{table}"] = [first]
-    st.session_state[f"f_{table}_{first}"] = label
-    st.session_state[f"q_{table}_{first}"] = query
+    set_val(f"f_{table}_{first}", label)
+    set_val(f"q_{table}_{first}", query)
     if table == "products":
-        st.session_state["shape"] = "전체"
-    st.session_state["tab"] = TABS[table]
+        set_val("shape", "전체")
+    # 화면 전환은 아래 '화면' 부분에서 (콜백 안에서는 바꿀 수 없음). 링크에도 조건이 담기게 함께 넘긴다
+    st.session_state["_goto"] = (table, {f"f_{table}_{first}": label, f"q_{table}_{first}": query})
 
 
 def on_company(table: str, company: str) -> None:
-    """업소명을 누르면: 그 업소의 제품 전체 보기 (일반식품은 일반식품 탭에서)."""
+    """업소명을 누르면: 그 업소의 제품 전체 보기 (일반식품은 일반식품 화면에서)."""
     goto("foods" if table == "foods" else "products", "업소명", company)
 
 
@@ -216,9 +285,15 @@ def condition_rows(table: str) -> list[tuple[str, str]]:
         c1, c2, c3 = st.columns([1.2, 5.35, 0.6], vertical_alignment="bottom")
         vis = "visible" if i == 0 else "collapsed"
         fkey, qkey = f"f_{table}_{rid}", f"q_{table}_{rid}"
-        label = c1.selectbox("기준", list(FIELDS[table]), key=fkey, label_visibility=vis, bind="query-params")
+        restore(fkey, "전체")
+        restore(qkey, "")
+        if st.session_state[fkey] not in FIELDS[table]:  # 링크에 이상한 값이 있으면
+            st.session_state[fkey] = "전체"
+        label = c1.selectbox("기준", list(FIELDS[table]), key=fkey, label_visibility=vis)
         with c2:
-            text = st.text_input("검색어", key=qkey, label_visibility=vis, bind="query-params")
+            text = st.text_input("검색어", key=qkey, label_visibility=vis)
+        _saved()[fkey], _saved()[qkey] = label, text
+        with c2:
             if text:
                 st.button("✕", key=f"clr_{table}_{rid}", help="검색어 지우기",
                           on_click=on_clear, args=(table, rid))
@@ -274,7 +349,7 @@ def _short(text: str, n: int = 90) -> str:
 
 
 def raw_info(r: dict) -> None:
-    """제품의 기능성 원재료 → 원료 탭 연결."""
+    """제품의 기능성 원재료 → 원료 화면 연결."""
     raws = functional_raws(r)
     if not raws:
         return
@@ -292,7 +367,7 @@ def raw_info(r: dict) -> None:
                                  + (f" <span style='color:#888'>· 1일 {mark(_short(intake, 40), [])}</span>" if intake else ""))
                 c1.markdown(f"**{mark(raw, [])}**<br>" + "<br>".join(lines), unsafe_allow_html=True)
                 ref = refs[0]
-                c2.button("원료 탭에서 보기", key=f"rawgo_{i}", use_container_width=True,
+                c2.button("원료 화면에서 보기", key=f"rawgo_{i}", width="stretch",
                           on_click=goto, args=(ref.table, "인정번호", keys[0]))
             else:
                 n = nidx.match(raw)
@@ -302,13 +377,13 @@ def raw_info(r: dict) -> None:
                                 f"{mark(_short(n.get('functionality')), [])}"
                                 + (f" <span style='color:#888'>· 1일 {mark(intake, [])}</span>" if intake else ""),
                                 unsafe_allow_html=True)
-                    c2.button("공전 탭에서 보기", key=f"rawgo_{i}", use_container_width=True,
+                    c2.button("공전 화면에서 보기", key=f"rawgo_{i}", width="stretch",
                               on_click=goto, args=("notified", "원료명", n["name"]))
                 else:
                     bare = strip_parens(raw).strip()
                     c1.markdown(f"**{mark(raw, [])}** <span style='color:#888'>· 공전 품목분류에서 찾지 못했어요</span>",
                                 unsafe_allow_html=True)
-                    c2.button("이 원료 쓴 제품", key=f"rawgo_{i}", use_container_width=True,
+                    c2.button("이 원료 쓴 제품", key=f"rawgo_{i}", width="stretch",
                               on_click=goto, args=("products", "원재료", bare))
 
 
@@ -376,7 +451,7 @@ def results(table: str, res, words: list[str]) -> None:
                        for r in rows])
     if res.partial:
         st.warning(f"모든 단어가 맞는 결과가 적어서, 단어 {res.need}개 이상 맞는 결과 {len(res.partial)}건을 아래에 더했어요 ('맞은 단어' 칸).")
-    ev = st.dataframe(df, hide_index=True, use_container_width=True, on_select="rerun",
+    ev = st.dataframe(df, hide_index=True, width="stretch", on_select="rerun",
                       selection_mode="multi-row", key=f"df_{table}", height=min(420, 38 + 35 * len(df)))
     csv_cols = ["report_no", "name", "company", "industry", "shape", "category", "permit_date", "shelf_life",
                 "functionality", "intake", "caution", "raw_materials", "indiv_raw", "etc_raw", "cap_raw",
@@ -412,7 +487,7 @@ def food_waiting() -> None:
         st.error("일반식품 데이터를 받지 못했어요. 잠시 뒤 새로고침해 주세요.")
         st.caption(food_loader.error)
         return
-    st.info("일반식품 109만 건을 준비하고 있어요. 처음 한 번만, 1~2분 걸려요. 다른 탭은 그대로 쓸 수 있어요.")
+    st.info("일반식품 109만 건을 준비하고 있어요. 처음 한 번만, 1~2분 걸려요. 다른 메뉴는 그대로 쓸 수 있어요.")
     st.progress(min(food_loader.progress, 1.0))
 
 
@@ -431,7 +506,11 @@ def tab(table: str) -> None:
     shape = None
     c1, c2, _ = st.columns([1.2, 1.2, 4.75], vertical_alignment="bottom")
     if table == "products":
-        s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape", bind="query-params")
+        restore("shape", "전체")
+        if st.session_state["shape"] not in ["전체"] + shapes(con):
+            st.session_state["shape"] = "전체"
+        s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape")
+        _saved()["shape"] = s
         shape = None if s == "전체" else s
         c2.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
     else:
@@ -445,21 +524,105 @@ def tab(table: str) -> None:
 
 
 # ---------- 화면 ----------
+
+def crumb(*parts: str) -> None:
+    st.markdown("<div class='hff-crumb'>" + " › ".join(
+        f"<b>{p}</b>" if i == len(parts) - 1 else p for i, p in enumerate(parts)) + "</div>",
+        unsafe_allow_html=True)
+
+
+def search_page(table: str) -> None:
+    group, title, desc = TABS[table]
+    h1, h2 = st.columns([5, 1], vertical_alignment="bottom")
+    with h1:
+        crumb("홈", group, title)
+        st.subheader(title)
+        st.caption(desc)
+    h2.button("↺ 초기화", key=f"reset_{table}", on_click=on_reset, args=(table,), width="stretch")
+    tab(table)
+    sync_url(table)
+
+
+def _built_at() -> str:
+    try:
+        return con.execute("SELECT v FROM meta WHERE k='built_at'").fetchone()[0]
+    except Exception:  # noqa: BLE001 (예전 파일에는 기록이 없다)
+        return "-"
+
+
+def on_home_search(target: str) -> None:
+    q = st.session_state.get("home_q", "").strip()
+    if q:
+        goto(target, "전체", q)
+
+
+def home() -> None:
+    sync_url(None)
+    crumb("홈")
+    st.title(APP_TITLE)
+    st.caption("식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다. 검색 비용 0원.")
+
+    # 바로 찾기
+    with st.container(border=True):
+        st.markdown("**🔎 바로 찾기**")
+        c1, c2, c3 = st.columns([5, 1.4, 1.4], vertical_alignment="bottom")
+        c1.text_input("검색어", key="home_q", label_visibility="collapsed",
+                      placeholder="제품명·원재료·업소명 — 쉼표(,)로 여러 단어")
+        c2.button("건강기능식품에서", on_click=on_home_search, args=("products",), width="stretch")
+        c3.button("일반식품에서", on_click=on_home_search, args=("foods",), width="stretch")
+
+    # 데이터 현황
+    food_n = count(con_for("foods"), "foods") if con_for("foods") else None
+    food_meta = food.get_meta(con_for("foods"), "updated_through") if con_for("foods") else None
+    kpis = [
+        (f"{count(con, 'products'):,}", "건강기능식품 제품"),
+        (f"{count(con, 'notified'):,}", "고시형 원료"),
+        (f"{count(con, 'recognized') + count(con, 'individual'):,}", "인정·개별인정 원료"),
+        (f"{food_n:,}" if food_n else "준비 중", "일반식품 제품"),
+    ]
+    cols = st.columns(4)
+    for c, (n, label) in zip(cols, kpis):
+        c.markdown(f"<div class='hff-kpi'><div class='n'>{n}</div><div class='l'>{label}</div></div>",
+                   unsafe_allow_html=True)
+    fm = f"{food_meta[:4]}-{food_meta[4:6]}-{food_meta[6:]}" if food_meta else "-"
+    st.caption(f"갱신: 건강기능식품 {_built_at()} (매주 월요일) · 일반식품 {fm} (매일 새벽)")
+
+    # 메뉴 카드
+    st.markdown("#### 메뉴")
+    groups: dict[str, list[str]] = {}
+    for t, (g, _, _) in TABS.items():
+        groups.setdefault(g, []).append(t)
+    for g, tables in groups.items():
+        st.markdown(f"**{g}**")
+        cols = st.columns(4)
+        for i, t in enumerate(tables):
+            _, title, desc = TABS[t]
+            with cols[i % 4]:
+                with st.container(border=True):
+                    st.markdown(f"<div class='hff-card' style='border:none;padding:0'><h4>{title}</h4>"
+                                f"<p>{desc}</p></div>", unsafe_allow_html=True)
+                    st.page_link(PAGES[t], label="열기 →")
+
+
 _init_rows()
 
-h1, h2 = st.columns([5, 1], vertical_alignment="bottom")
-h1.title("건강기능식품 검색")
-h2.button("↺ 전체 초기화", on_click=on_reset, use_container_width=True)
-st.caption(
-    f"식품안전나라 공공데이터 · 제품 {count(con, 'products'):,}건 · "
-    f"고시·인정 원료 {count(con, 'recognized'):,}건 · 개별인정형 {count(con, 'individual'):,}건 · "
-    "일반식품 109만 건 · 검색하면 주소창 링크에 검색 조건이 담겨요. 링크를 보내면 같은 결과가 열려요."
-)
-tabs = st.tabs(list(TABS.values()), key="tab", bind="query-params", on_change="rerun")
-# 모든 탭을 매번 그린다: 안 보이는 탭의 검색칸도 있어야 다른 탭으로 옮겨 갈 때 링크에 조건이 담긴다
-for (table, _), t in zip(TABS.items(), tabs):
-    with t:
-        tab(table)
+PAGES = {t: st.Page(lambda t=t: search_page(t), title=TABS[t][1], url_path=t) for t in TABS}
+HOME = st.Page(home, title="홈", icon=":material/home:", default=True)
+menu = {"": [HOME]}
+for t, (g, _, _) in TABS.items():
+    menu.setdefault(g, []).append(PAGES[t])
+
+with st.sidebar:
+    st.markdown(f"<div class='hff-brand'>{APP_TITLE}</div><div class='hff-brand-sub'>식품안전나라 공공데이터</div>",
+                unsafe_allow_html=True)
+page = st.navigation(menu, position="sidebar", expanded=True)
+
+# 다른 화면으로 가기 (업소 제품 전체 보기, 원료 화면에서 보기 등)
+if "_goto" in st.session_state:
+    target, params = st.session_state.pop("_goto")
+    st.switch_page(PAGES[target], query_params=params)
+
+page.run()
 
 st.divider()
 st.caption("자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요.")
