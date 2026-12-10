@@ -1,10 +1,13 @@
-"""정답지 시험: 실제 샘플 데이터로 검색 결과가 맞는지 확인한다."""
-from hff.schema import normalize
+"""정답지 시험: 실제 샘플 데이터(5건씩)로 검색 결과가 맞는지 확인한다."""
 from hff.search import count, search, shapes, split_terms
 
 
-def names(rows):
-    return {r["name"] for r in rows}
+def names(res):
+    return {r["name"] for r in res.rows}
+
+
+def all_(q):
+    return [("전체", q)]
 
 
 def test_samples_loaded(con):
@@ -14,56 +17,73 @@ def test_samples_loaded(con):
 
 
 def test_search_by_product_name(con):
-    assert names(search(con, "products", "홍삼")) == {"6년근 고려홍삼정 PREMIUM", "6년근 홍삼 자신만만 홍삼스틱"}
+    assert names(search(con, "products", all_("홍삼"))) == {"6년근 고려홍삼정 PREMIUM", "6년근 홍삼 자신만만 홍삼스틱"}
 
 
 def test_search_by_functionality(con):
-    # 기능성 문구로도 찾아진다
-    assert names(search(con, "products", "배변활동")) == {"11종 혼합유산균", "7종혼합유산균(N)"}
+    assert names(search(con, "products", all_("배변활동"))) == {"11종 혼합유산균", "7종혼합유산균(N)"}
 
 
 def test_spaces_and_case_ignored(con):
-    # "비타민 C"(띄어쓰기) / "vitamin c"(소문자) 모두 같은 제품을 찾는다
-    assert "ATOMY VITAMIN C(브라질)" in names(search(con, "products", "vitamin c"))
-    assert normalize("비타민 C") == normalize("비타민c")
+    assert "ATOMY VITAMIN C(브라질)" in names(search(con, "products", all_("vitamin c")))
 
 
-def test_multiple_terms_are_and(con):
-    # 두 단어를 모두 포함하는 것만
-    assert names(search(con, "products", "홍삼 스틱")) == {"6년근 홍삼 자신만만 홍삼스틱"}
+def test_comma_terms_are_and(con):
+    # 쉼표로 나눈 단어를 모두 포함하는 것만
+    assert names(search(con, "products", all_("홍삼, 스틱"))) == {"6년근 홍삼 자신만만 홍삼스틱"}
+
+
+def test_space_kept_in_one_term(con):
+    # '6년근 홍삼'은 한 덩어리 → '6년근 고려홍삼정'(사이에 '고려')은 안 걸린다
+    assert names(search(con, "products", all_("6년근 홍삼"))) == {"6년근 홍삼 자신만만 홍삼스틱"}
 
 
 def test_shape_filter(con):
-    assert names(search(con, "products", "", shape="액상")) == {"6년근 고려홍삼정 PREMIUM", "6년근 홍삼 자신만만 홍삼스틱"}
+    res = search(con, "products", [], shape="액상")
+    assert names(res) == {"6년근 고려홍삼정 PREMIUM", "6년근 홍삼 자신만만 홍삼스틱"}
+    assert res.total == 2
     assert shapes(con)[0] in ("분말", "액상")
 
 
 def test_search_by_report_no(con):
-    rows = search(con, "products", "20140017002183")
-    assert names(rows) == {"11종 혼합유산균"}
+    assert names(search(con, "products", [("신고번호", "20140017002183")])) == {"11종 혼합유산균"}
+
+
+def test_field_specific(con):
+    # 업소명으로만 찾으면 제품명에 든 말은 안 걸린다
+    assert names(search(con, "products", [("업소명", "일동바이오")])) == {"11종 혼합유산균"}
+    assert names(search(con, "products", [("업소명", "홍삼")])) == set()
 
 
 def test_recognized_raw_material(con):
-    rows = search(con, "recognized", "혈압")
-    assert {r["raw_name"] for r in rows} == {"가쯔오부시 올리고 펩타이드", "카제인가수분해물"}
+    res = search(con, "recognized", all_("혈압"))
+    assert {r["raw_name"] for r in res.rows} == {"가쯔오부시 올리고 펩타이드", "카제인가수분해물"}
 
 
 def test_individual_raw_material(con):
-    rows = search(con, "individual", "관절")
-    assert {r["recog_no"] for r in rows} and all("관절" in r["functionality"] for r in rows)
+    res = search(con, "individual", [("기능성", "관절")])
+    assert res.rows and all("관절" in r["functionality"] for r in res.rows)
 
 
 def test_no_result(con):
-    assert search(con, "products", "존재하지않는제품명xyz") == []
+    res = search(con, "products", all_("존재하지않는제품명xyz"))
+    assert res.total == 0 and res.rows == []
 
 
 def test_special_chars_are_literal(con):
-    # %, _ 같은 기호가 "아무 글자"로 해석되지 않는다.
     # "%"는 실제로 원재료에 "대추60%"가 적힌 홍삼정 1건만 찾아야 한다 (전체 5건이 아님)
-    assert names(search(con, "products", "%")) == {"6년근 고려홍삼정 PREMIUM"}
-    assert search(con, "products", "_") == []
+    assert names(search(con, "products", all_("%"))) == {"6년근 고려홍삼정 PREMIUM"}
+    assert search(con, "products", all_("_")).rows == []
+
+
+def test_empty_search_returns_nothing(con):
+    assert search(con, "products", all_("  ,  ")).total == 0
 
 
 def test_split_terms():
-    assert split_terms("  홍삼   스틱 ") == ["홍삼", "스틱"]
+    assert split_terms(" 6년근 홍삼 , 피로 ") == ["6년근 홍삼", "피로"]
+    # 엑셀에서 여러 칸 붙여 넣기 (칸 나눔·줄바꿈)
+    assert split_terms("홍삼\t비타민C\r\n아연") == ["홍삼", "비타민C", "아연"]
+    assert split_terms("홍삼，아연、셀렌") == ["홍삼", "아연", "셀렌"]
+    assert split_terms("홍삼, 홍삼") == ["홍삼"]
     assert split_terms("") == []

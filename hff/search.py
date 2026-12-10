@@ -1,15 +1,36 @@
 """검색: 저장된 파일에서 찾는다 (인터넷·AI 사용 안 함, 비용 0원)."""
 from __future__ import annotations
 
+import datetime as dt
+import json
 import lzma
 import pathlib
+import re
 import sqlite3
+from dataclasses import dataclass, field
+from functools import lru_cache
 
-from hff.schema import normalize
+from hff.schema import SEARCH_COLS, SEP, normalize
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DB_XZ = ROOT / "data" / "hff.sqlite.xz"
 DB = ROOT / "data" / "hff.sqlite"
+SYNONYMS = ROOT / "data" / "synonyms.json"
+
+LIMIT = 1000   # 목록에 보여 줄 최대 건수
+FEW = 5        # 모든 단어가 맞는 결과가 이보다 적으면 '일부만 맞는 결과'를 더 찾는다
+
+# 화면에 보이는 검색 기준 이름 → 사본 칸
+FIELDS = {
+    "products": {"전체": "search_text", "제품명": "s_name", "원재료": "s_raw", "기능성": "s_func",
+                 "업소명": "s_company", "품목분류": "s_category", "신고번호": "s_report"},
+    "recognized": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func",
+                   "업소명": "s_company", "인정번호": "s_report"},
+    "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_report"},
+}
+# 정렬 기준 칸 (최근 것 먼저)
+SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no"}
+DATE_COLS = {"permit_date"}
 
 
 def open_db(xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB) -> sqlite3.Connection:
@@ -21,29 +42,127 @@ def open_db(xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB) -> sqlite
     return con
 
 
-def split_terms(query: str) -> list[str]:
-    """띄어쓰기로 나눈 검색어들. 모두 들어 있는 것만 찾는다 (AND 검색)."""
-    return [normalize(t) for t in (query or "").split() if normalize(t)]
+# ---------- 검색어 다루기 ----------
+
+_SPLIT = re.compile(r"[,，、\t\r\n]+")
 
 
-def search(con: sqlite3.Connection, table: str, query: str, limit: int = 50,
-           shape: str | None = None) -> list[dict]:
-    terms = split_terms(query)
-    where, params = [], []
-    for t in terms:
-        where.append("search_text LIKE ? ESCAPE '\\'")
-        params.append("%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%")
+def split_terms(text: str) -> list[str]:
+    """쉼표로 나눈 검색어들 (엑셀에서 여러 칸을 붙여 넣으면 생기는 칸 나눔·줄바꿈도 쉼표로 본다).
+    띄어쓰기는 나누지 않는다: '6년근 홍삼'은 한 덩어리."""
+    out = []
+    for part in _SPLIT.split(text or ""):
+        part = " ".join(part.split())
+        if normalize(part) and part not in out:
+            out.append(part)
+    return out
+
+
+@lru_cache(maxsize=1)
+def _groups() -> tuple[list[list[str]], list[list[str]]]:
+    data = json.loads(SYNONYMS.read_text("utf-8"))
+    norm = lambda groups: [[normalize(x) for x in g] for g in groups]  # noqa: E731
+    return norm(data["synonyms"]), norm(data["spelling"])
+
+
+def variants(term: str, use_synonyms: bool = False) -> list[str]:
+    """검색어 하나로 함께 찾을 말들 (자기 자신이 맨 앞)."""
+    t = normalize(term)
+    out = [t]
+    synonyms, spelling = _groups()
+    # 철자 별명: 항상. 검색어 안의 말을 다른 철자로 바꾼 꼴
+    for group in spelling:
+        for member in group:
+            if member in t:
+                out += [t.replace(member, other) for other in group if other != member]
+    # 같은 원료 다른 이름: 켰을 때만. 검색어가 묶음 안의 이름과 같을 때
+    if use_synonyms:
+        for group in synonyms:
+            if t in group:
+                out += [g for g in group if g != t]
+    # 다른 말을 품은 말은 뺀다 ('상어연골'이 있으면 '상어연골추출물'은 찾을 필요 없음)
+    uniq = list(dict.fromkeys(out))
+    return [v for v in uniq if not any(o != v and o in v for o in uniq)] or [t]
+
+
+# ---------- 찾기 ----------
+
+@dataclass
+class Term:
+    label: str          # 기준 이름 (예: 원재료)
+    text: str           # 사용자가 쓴 검색어
+    col: str            # 사본 칸
+    alts: list[str]     # 함께 찾는 말
+
+
+@dataclass
+class Result:
+    total: int                     # 모든 조건이 맞는 건수
+    rows: list[dict]               # 그중 최근 순 LIMIT건
+    partial: list[dict] = field(default_factory=list)  # 일부만 맞는 결과 (_matched = 맞은 단어 수)
+    terms: list[Term] = field(default_factory=list)
+    need: int = 0                  # 일부 결과에 필요한 최소 단어 수
+
+
+def _like(v: str) -> str:
+    return "%" + v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _term_sql(t: Term) -> tuple[str, list[str]]:
+    sql = "(" + " OR ".join(f"{t.col} LIKE ? ESCAPE '\\'" for _ in t.alts) + ")"
+    return sql, [_like(a) for a in t.alts]
+
+
+def build_terms(table: str, conditions: list[tuple[str, str]], use_synonyms: bool = False) -> list[Term]:
+    """conditions: [(기준 이름, 검색어 칸 글)] → 단어 목록."""
+    terms = []
+    for label, text in conditions:
+        col = FIELDS[table][label]
+        for t in split_terms(text):
+            terms.append(Term(label, t, col, variants(t, use_synonyms)))
+    return terms
+
+
+def _order(table: str) -> str:
+    col = SORT[table]
+    if col in DATE_COLS:
+        tomorrow = (dt.date.today() + dt.timedelta(days=1)).strftime("%Y%m%d")
+        # 미래 날짜(자료 오기, 예: 21030618)는 맨 뒤로
+        return f" ORDER BY ({col} > '{tomorrow}'), {col} DESC"
+    return f" ORDER BY {col} DESC"
+
+
+def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]],
+           shape: str | None = None, use_synonyms: bool = False, limit: int = LIMIT) -> Result:
+    terms = build_terms(table, conditions, use_synonyms)
+    base, base_p = [], []
     if shape and table == "products":
-        where.append("shape = ?")
-        params.append(shape)
-    sql = f"SELECT * FROM {table}"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    if table == "products":
-        sql += " ORDER BY permit_date DESC"
-    sql += " LIMIT ?"
-    params.append(limit)
-    return [dict(r) for r in con.execute(sql, params)]
+        base.append("shape = ?")
+        base_p.append(shape)
+    if not terms and not base:
+        return Result(0, [], terms=terms)
+
+    parts = [_term_sql(t) for t in terms]
+    where = base + [s for s, _ in parts]
+    params = base_p + [p for _, ps in parts for p in ps]
+    w = " WHERE " + " AND ".join(where)
+    total = con.execute(f"SELECT COUNT(*) FROM {table}{w}", params).fetchone()[0]
+    rows = [dict(r) for r in con.execute(f"SELECT * FROM {table}{w}{_order(table)} LIMIT ?", params + [limit])]
+    res = Result(total, rows, terms=terms)
+
+    # 모든 단어가 맞는 결과가 적으면: 단어 절반 이상(최소 2개) 맞는 것을 더 찾는다
+    n = len(terms)
+    need = max(2, (n + 1) // 2)
+    if total < FEW and n > need:
+        score = " + ".join(s for s, _ in parts)
+        s_params = [p for _, ps in parts for p in ps]
+        pw = " AND ".join(base + [f"({score}) >= ?", f"({score}) < ?"])
+        sql = (f"SELECT *, ({score}) AS _matched FROM {table} WHERE {pw}"
+               f" ORDER BY _matched DESC, {_order(table)[10:]} LIMIT ?")
+        p = s_params + base_p + s_params + [need] + s_params + [n] + [limit]
+        res.partial = [dict(r) for r in con.execute(sql, p)]
+        res.need = need
+    return res
 
 
 def count(con: sqlite3.Connection, table: str) -> int:
@@ -53,3 +172,10 @@ def count(con: sqlite3.Connection, table: str) -> int:
 def shapes(con: sqlite3.Connection) -> list[str]:
     return [r[0] for r in con.execute(
         "SELECT shape FROM products WHERE shape != '' GROUP BY shape ORDER BY COUNT(*) DESC")]
+
+
+def search_cols(table: str) -> list[str]:
+    return list(SEARCH_COLS[table]) + ["search_text"]
+
+
+__all__ = ["open_db", "split_terms", "variants", "search", "count", "shapes", "FIELDS", "Result", "Term", "SEP"]

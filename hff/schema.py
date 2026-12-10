@@ -1,6 +1,7 @@
 """검색용 파일(SQLite)의 표 구조와, API 응답을 표에 넣는 방법."""
 from __future__ import annotations
 
+import re
 import sqlite3
 
 # 받을 서비스: 품목제조 신고사항(I0030), 기능성 원료인정(I-0040), 개별인정형(I-0050)
@@ -46,17 +47,60 @@ TABLES = {
     }),
 }
 
-# 검색할 때 들여다볼 칸들 (이 칸들을 합쳐 search_text를 만든다)
-SEARCH_FIELDS = {
-    "products": ["name", "company", "category", "functionality", "raw_materials", "indiv_raw", "etc_raw", "report_no"],
-    "recognized": ["raw_name", "functionality", "company", "recog_no"],
-    "individual": ["raw_name", "functionality", "recog_no"],
+# 검색용 사본 칸: (사본 칸 이름 → 원래 칸들).
+# 사본 칸에는 띄어쓰기를 빼고 소문자로 바꾼 글과, 괄호 속 설명을 뺀 글을 함께 넣어 둔다.
+# (찾을 때마다 바꾸면 느리기 때문에 미리 만들어 둔다.)
+SEARCH_COLS = {
+    "products": {
+        "s_name": ["name"],
+        "s_raw": ["raw_materials", "indiv_raw", "etc_raw", "cap_raw"],
+        "s_func": ["functionality"],
+        "s_company": ["company"],
+        "s_category": ["category"],
+        "s_report": ["report_no"],
+    },
+    "recognized": {
+        "s_name": ["raw_name"],
+        "s_func": ["functionality"],
+        "s_company": ["company"],
+        "s_report": ["recog_no"],
+    },
+    "individual": {
+        "s_name": ["raw_name"],
+        "s_func": ["functionality"],
+        "s_report": ["recog_no"],
+    },
 }
+
+SEP = "|"  # 칸과 칸 사이 경계. 검색어가 두 칸에 걸쳐 맞는 일을 막는다.
 
 
 def normalize(text: str) -> str:
     """검색 비교용: 소문자로, 공백 제거 ("비타민 C" 와 "비타민C"를 같게 본다)."""
-    return "".join((text or "").lower().split())
+    return "".join((text or "").lower().split()).replace(SEP, "")
+
+
+_PAREN = re.compile(r"[(（\[][^()（）\[\]]*[)）\]]")
+
+
+def strip_parens(text: str) -> str:
+    """괄호 속 설명을 뺀다: '밀크씨슬(카르두스 마리아누스) 추출물' → '밀크씨슬 추출물'."""
+    prev = None
+    while prev != text:  # 괄호 안 괄호까지
+        prev, text = text, _PAREN.sub("", text)
+    return text
+
+
+def search_value(values: list[str]) -> str:
+    parts = []
+    for v in values:
+        if not v:
+            continue
+        parts.append(normalize(v))
+        bare = normalize(strip_parens(v))
+        if bare and bare != parts[-1]:
+            parts.append(bare)
+    return SEP + SEP.join(parts) + SEP if parts else ""
 
 
 def create_tables(con: sqlite3.Connection) -> None:
@@ -64,18 +108,21 @@ def create_tables(con: sqlite3.Connection) -> None:
         names = list(cols.values())
         pk = names[0]
         col_sql = ", ".join(f"{c} TEXT" + (" PRIMARY KEY" if c == pk else "") for c in names)
+        s_sql = ", ".join(f"{c} TEXT" for c in SEARCH_COLS[table])
         con.execute(f"DROP TABLE IF EXISTS {table}")
-        con.execute(f"CREATE TABLE {table} ({col_sql}, search_text TEXT)")
+        con.execute(f"CREATE TABLE {table} ({col_sql}, {s_sql}, search_text TEXT)")
 
 
 def insert_rows(con: sqlite3.Connection, service: str, rows: list[dict]) -> None:
     table, cols = TABLES[service]
     names = list(cols.values())
-    sql = f"INSERT OR REPLACE INTO {table} ({', '.join(names)}, search_text) VALUES ({', '.join('?' * (len(names) + 1))})"
+    s_cols = SEARCH_COLS[table]
+    all_cols = names + list(s_cols) + ["search_text"]
+    sql = f"INSERT OR REPLACE INTO {table} ({', '.join(all_cols)}) VALUES ({', '.join('?' * len(all_cols))})"
     data = []
-    # 신고번호 순으로 정렬해 넣는다 (같은 데이터면 같은 파일이 나오게)
+    # 번호 순으로 정렬해 넣는다 (같은 데이터면 같은 파일이 나오게)
     for r in sorted(rows, key=lambda r: str(r.get(next(iter(cols)), ""))):
         rec = {ours: (r.get(api) or "").strip() for api, ours in cols.items()}
-        search = normalize(" ".join(rec[f] for f in SEARCH_FIELDS[table]))
-        data.append([rec[n] for n in names] + [search])
+        s_vals = [search_value([rec[f] for f in fields]) for fields in s_cols.values()]
+        data.append([rec[n] for n in names] + s_vals + ["".join(s_vals)])
     con.executemany(sql, data)
