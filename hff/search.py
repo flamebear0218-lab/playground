@@ -29,9 +29,11 @@ FIELDS = {
     "recognized": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func",
                    "업소명": "s_company", "인정번호": "s_recog"},
     "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_recog"},
+    "notified": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "지표성분": "s_indicator"},
 }
 # 정렬 기준 칸 (최근 것 먼저)
-SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no"}
+SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no", "notified": "name"}
+ASC = {"notified"}  # 가나다 순으로 볼 표
 DATE_COLS = {"permit_date"}
 
 
@@ -139,7 +141,7 @@ def _order(table: str) -> str:
         tomorrow = (dt.date.today() + dt.timedelta(days=1)).strftime("%Y%m%d")
         # 미래 날짜(자료 오기, 예: 21030618)는 맨 뒤로
         return f" ORDER BY ({col} > '{tomorrow}'), {col} DESC"
-    return f" ORDER BY {col} DESC"
+    return f" ORDER BY {col} {'ASC' if table in ASC else 'DESC'}"
 
 
 def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]],

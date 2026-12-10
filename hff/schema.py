@@ -6,8 +6,12 @@ import sqlite3
 
 from hff.links import recog_keys, row_key
 
-# 받을 서비스: 품목제조 신고사항(I0030), 기능성 원료인정(I-0040), 개별인정형(I-0050)
-SERVICES = ["I0030", "I-0040", "I-0050"]
+# 받을 서비스: 품목제조 신고사항(I0030), 기능성 원료인정(I-0040), 개별인정형(I-0050),
+#             품목분류정보(I2710, 고시형 원료의 기능성·1일 섭취량), 건강기능식품공전(I0960, 기준·규격)
+SERVICES = ["I0030", "I-0040", "I-0050", "I2710", "I0960"]
+
+# 겹치지 않는 번호(고유 키)가 있는 표. 나머지는 같은 번호가 여러 줄일 수 있어 그대로 다 넣는다.
+UNIQUE = {"products": "report_no"}
 
 # 표 이름: (API 항목명 → 우리 칸 이름)
 TABLES = {
@@ -38,6 +42,28 @@ TABLES = {
         "IFTKN_ATNT_MATR_CN": "caution",         # 주의사항
         "BSSH_NM": "company",                    # 업소명
         "PRMS_DT": "permit_date",                # 인정일자
+    }),
+    "I2710": ("notified", {
+        "PRDCT_NM": "name",                      # 원료(품목)명
+        "PRIMARY_FNCLTY": "functionality",       # 주된 기능성
+        "DAY_INTK_LOWLIMIT": "intake_low",       # 1일 섭취량 하한
+        "DAY_INTK_HIGHLIMIT": "intake_high",     # 1일 섭취량 상한
+        "INTK_UNIT": "intake_unit",              # 섭취량 단위
+        "INTK_MEMO": "intake_memo",              # 섭취량 메모
+        "IFTKN_ATNT_MATR_CN": "caution",         # 섭취 시 주의사항
+        "SKLL_IX_IRDNT_RAWMTRL": "indicator",    # 기능(지표)성분 원료
+        "LAST_UPDT_DTM": "updated",              # 최종 수정일
+    }),
+    "I0960": ("specs", {
+        "PC_KOR_NM": "item_name",                # 품목명
+        "T_KOR_NM": "test_item",                 # 시험 항목
+        "SPEC_VAL_SUMUP": "spec",                # 기준·규격 (요약)
+        "SPEC_VAL": "spec_value",                # 규격 값
+        "UNIT_NM": "unit",                       # 단위
+        "SORC": "source",                        # 출처
+        "VALD_BEGN_DT": "valid_from",            # 적용 시작일
+        "VALD_END_DT": "valid_to",               # 적용 종료일
+        "PRDLST_CD": "item_code",                # 품목 코드
     }),
     "I-0050": ("individual", {
         "HF_FNCLTY_MTRAL_RCOGN_NO": "recog_no",  # 인정번호
@@ -73,6 +99,16 @@ SEARCH_COLS = {
         "s_name": ["raw_name"],
         "s_func": ["functionality"],
         "s_report": ["recog_no"],
+        "s_recog": [],
+    },
+    "notified": {
+        "s_name": ["name"],
+        "s_func": ["functionality"],
+        "s_indicator": ["indicator"],
+    },
+    "specs": {
+        "s_name": ["item_name"],
+        "s_item": ["test_item"],
         "s_recog": [],
     },
 }
@@ -112,6 +148,8 @@ def recog_value(table: str, rec: dict) -> str:
     """인정번호 칸: 모양이 제각각인 인정번호를 '연도-번호'로 맞춰 '|2009-80|' 꼴로 담는다."""
     if table == "products":
         keys = recog_keys(rec.get("raw_materials", "") + " " + rec.get("indiv_raw", ""))
+    elif table == "specs":
+        keys = recog_keys(rec.get("item_name", ""))[:1]
     else:
         k = row_key(rec)
         keys = [k] if k else []
@@ -121,7 +159,7 @@ def recog_value(table: str, rec: dict) -> str:
 def create_tables(con: sqlite3.Connection) -> None:
     for table, cols in TABLES.values():
         names = list(cols.values())
-        pk = names[0]
+        pk = UNIQUE.get(table)
         col_sql = ", ".join(f"{c} TEXT" + (" PRIMARY KEY" if c == pk else "") for c in names)
         s_sql = ", ".join(f"{c} TEXT" for c in SEARCH_COLS[table])
         con.execute(f"DROP TABLE IF EXISTS {table}")
@@ -135,8 +173,8 @@ def insert_rows(con: sqlite3.Connection, service: str, rows: list[dict]) -> None
     all_cols = names + list(s_cols) + ["search_text"]
     sql = f"INSERT OR REPLACE INTO {table} ({', '.join(all_cols)}) VALUES ({', '.join('?' * len(all_cols))})"
     data = []
-    # 번호 순으로 정렬해 넣는다 (같은 데이터면 같은 파일이 나오게)
-    for r in sorted(rows, key=lambda r: str(r.get(next(iter(cols)), ""))):
+    # 정렬해 넣는다 (같은 데이터면 같은 파일이 나오게)
+    for r in sorted(rows, key=lambda r: tuple(str(r.get(api) or "") for api in cols)):
         rec = {ours: (r.get(api) or "").strip() for api, ours in cols.items()}
         s_vals = [search_value([rec[f] for f in fields]) if fields else recog_value(table, rec)
                   for fields in s_cols.values()]

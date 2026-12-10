@@ -59,3 +59,35 @@ def test_recognized_by_recog_no(con):
     from hff.search import search
     res = search(con, "individual", [("인정번호", "제2004-1호")])
     assert [r["raw_name"] for r in res.rows] == ["정어리펩타이드 SP100N(기능성원료인정제2004-1호)"]
+
+
+def test_notified_match():
+    import sqlite3
+    from hff.links import NotifiedIndex, intake_text
+    from hff.schema import create_tables, insert_rows
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    create_tables(con)
+    insert_rows(con, "I2710", [
+        {"PRDCT_NM": "홍삼", "DAY_INTK_LOWLIMIT": "3", "DAY_INTK_HIGHLIMIT": "80", "INTK_UNIT": "mg"},
+        {"PRDCT_NM": "가르시니아캄보지아 추출물"},
+        {"PRDCT_NM": "비타민D", "DAY_INTK_LOWLIMIT": "1.5", "DAY_INTK_HIGHLIMIT": "10", "INTK_UNIT": "μg"},
+        {"PRDCT_NM": "철"},
+    ])
+    insert_rows(con, "I0960", [
+        {"PC_KOR_NM": "홍삼", "T_KOR_NM": "진세노사이드", "SPEC_VAL_SUMUP": "표시량의 80% 이상"},
+        {"PC_KOR_NM": "포도추출분말(제2019-30호)", "T_KOR_NM": "카테킨", "SPEC_VAL_SUMUP": "80~120%"},
+        {"PC_KOR_NM": "홍삼", "T_KOR_NM": "진세노사이드", "SPEC_VAL_SUMUP": "표시량의 80% 이상", "VALD_BEGN_DT": "2026"},
+    ])
+    idx = NotifiedIndex(con)
+    assert idx.match("홍삼")["name"] == "홍삼"
+    assert idx.match("가르시니아캄보지아 추출물(HCA 60%)")["name"] == "가르시니아캄보지아 추출물"
+    assert idx.match("비타민 D")["name"] == "비타민D"            # 띄어쓰기
+    assert idx.match("홍삼농축액")["name"] == "홍삼"             # 이름 안에 든 고시형 원료
+    assert idx.match("철갑상어") is None                         # 한 글자 이름은 같을 때만
+    assert idx.match("철")["name"] == "철"
+    assert idx.match("없는원료") is None
+    assert len(idx.specs_for_name("홍삼")) == 2                  # 같은 품목의 규격 줄이 겹쳐도 모두 남는다
+    assert [r["test_item"] for r in idx.specs_for_recog("2019-30")] == ["카테킨"]
+    assert intake_text(dict(idx.match("홍삼"))) == "3 ~ 80 mg"
+    assert intake_text({"intake_low": "", "intake_high": "", "intake_unit": "g"}) == ""

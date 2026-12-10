@@ -6,7 +6,7 @@ import streamlit as st
 from PIL import Image
 
 from hff.highlight import mark
-from hff.links import RecogIndex, functional_raws, row_key
+from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
 from hff.schema import strip_parens
 from hff.search import FIELDS, LIMIT, count, open_db, search, shapes
 
@@ -45,9 +45,16 @@ def get_index():
     return RecogIndex(con)
 
 
-idx = get_index()
+@st.cache_resource
+def get_notified():
+    return NotifiedIndex(con)
 
-TABS = {"products": "제품 (품목제조신고)", "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}
+
+idx = get_index()
+nidx = get_notified()
+
+TABS = {"products": "제품 (품목제조신고)", "notified": "고시형 원료 (공전)",
+        "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}
 COMPARE_MAX = 3
 
 # 표마다: 목록에 보일 칸, 상세에 보일 칸
@@ -71,6 +78,13 @@ VIEW = {
         "title": lambda r: r["raw_name"],
         "meta": {"recog_no": "인정번호", "intake_low": "1일 섭취량 하한", "intake_high": "1일 섭취량 상한"},
         "body": {"functionality": "주된 기능성", "caution": "주의사항"},
+    },
+    "notified": {
+        "list": {"name": "원료명", "intake": "1일 섭취량", "functionality": "주된 기능성"},
+        "title": lambda r: r["name"],
+        "meta": {"intake": "1일 섭취량", "updated": "최종 수정일"},
+        "body": {"functionality": "주된 기능성", "intake_memo": "섭취량 참고", "caution": "섭취 시 주의사항",
+                 "indicator": "기능(지표)성분 원료"},
     },
 }
 
@@ -186,7 +200,26 @@ def show_detail(table: str, r: dict, words: list[str]) -> None:
         if r.get(col):
             st.markdown(f"**{label}**")
             st.markdown(f"<div class='hff-text'>{mark(r[col], words)}</div>", unsafe_allow_html=True)
+    if table == "notified":
+        specs_table(nidx.specs_for_name(r["name"]), words)
+    elif table in ("recognized", "individual"):
+        key = row_key(r)
+        if key:
+            specs_table(nidx.specs_for_recog(key), words)
 
+
+def specs_table(specs: list[dict], words: list[str]) -> None:
+    """건강기능식품공전(I0960)의 기준·규격 표."""
+    if not specs:
+        return
+    st.markdown(f"**기준·규격** <span style='color:#888'>(건강기능식품공전 · {len(specs)}항목)</span>",
+                unsafe_allow_html=True)
+    body = "".join(
+        f"<tr><td>{mark(x['test_item'], words)}</td><td>{mark(x['spec'] or x['spec_value'] or '-', words)}</td>"
+        f"<td>{mark(x['unit'] or '', [])}</td><td>{mark(x['source'] or '', [])}</td></tr>" for x in specs)
+    st.markdown("<table class='hff-cmp'><tr><th style='width:22%'>시험 항목</th><th>기준·규격</th>"
+                f"<th style='width:9%'>단위</th><th style='width:22%'>출처</th></tr>{body}</table>",
+                unsafe_allow_html=True)
 
 def _short(text: str, n: int = 90) -> str:
     text = " ".join((text or "").split())
@@ -215,15 +248,32 @@ def raw_info(r: dict) -> None:
                 c2.button("원료 탭에서 보기", key=f"rawgo_{i}", use_container_width=True,
                           on_click=goto, args=(ref.table, "인정번호", keys[0]))
             else:
-                bare = strip_parens(raw).strip()
-                c1.markdown(f"**{mark(raw, [])}** <span style='color:#888'>· 고시형 원료 (건강기능식품공전 기준)</span>",
-                            unsafe_allow_html=True)
-                c2.button("이 원료 쓴 제품", key=f"rawgo_{i}", use_container_width=True,
-                          on_click=goto, args=("products", "원재료", bare))
+                n = nidx.match(raw)
+                if n:
+                    intake = intake_text(n)
+                    c1.markdown(f"**{mark(raw, [])}**<br><span style='color:#888'>[고시형 · {mark(n['name'], [])}]</span> "
+                                f"{mark(_short(n.get('functionality')), [])}"
+                                + (f" <span style='color:#888'>· 1일 {mark(intake, [])}</span>" if intake else ""),
+                                unsafe_allow_html=True)
+                    c2.button("공전 탭에서 보기", key=f"rawgo_{i}", use_container_width=True,
+                              on_click=goto, args=("notified", "원료명", n["name"]))
+                else:
+                    bare = strip_parens(raw).strip()
+                    c1.markdown(f"**{mark(raw, [])}** <span style='color:#888'>· 공전 품목분류에서 찾지 못했어요</span>",
+                                unsafe_allow_html=True)
+                    c2.button("이 원료 쓴 제품", key=f"rawgo_{i}", use_container_width=True,
+                              on_click=goto, args=("products", "원재료", bare))
 
 
 def users_link(table: str, r: dict) -> None:
     """원료 → 이 원료를 쓴 제품."""
+    if table == "notified":
+        bare = strip_parens(r["name"]).strip()
+        n = search(con, "products", [("원재료", bare)]).total
+        if n:
+            st.button(f"📦 원재료에 '{bare}'가 든 제품 {n:,}건 보기", key=f"users_{table}",
+                      on_click=goto, args=("products", "원재료", bare))
+        return
     key = row_key(r)
     if not key:
         return
@@ -268,6 +318,9 @@ def results(table: str, res, words: list[str]) -> None:
             for t in res.terms))
 
     rows = res.rows + res.partial
+    if table == "notified":
+        for r in rows:
+            r["intake"] = intake_text(r)
     if not rows:
         st.info("결과가 없어요. 검색어를 줄이거나, 다른 기준으로 찾아보세요.")
         return
