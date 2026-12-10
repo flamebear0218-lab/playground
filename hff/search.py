@@ -11,6 +11,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from hff.links import recog_keys
 from hff.schema import SEARCH_COLS, SEP, normalize
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -24,10 +25,10 @@ FEW = 5        # 모든 단어가 맞는 결과가 이보다 적으면 '일부�
 # 화면에 보이는 검색 기준 이름 → 사본 칸
 FIELDS = {
     "products": {"전체": "search_text", "제품명": "s_name", "원재료": "s_raw", "기능성": "s_func",
-                 "업소명": "s_company", "품목분류": "s_category", "신고번호": "s_report"},
+                 "업소명": "s_company", "품목분류": "s_category", "신고번호": "s_report", "인정번호": "s_recog"},
     "recognized": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func",
-                   "업소명": "s_company", "인정번호": "s_report"},
-    "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_report"},
+                   "업소명": "s_company", "인정번호": "s_recog"},
+    "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_recog"},
 }
 # 정렬 기준 칸 (최근 것 먼저)
 SORT = {"products": "permit_date", "recognized": "permit_date", "individual": "recog_no"}
@@ -123,7 +124,12 @@ def build_terms(table: str, conditions: list[tuple[str, str]], use_synonyms: boo
     for label, text in conditions:
         col = FIELDS[table][label]
         for t in split_terms(text):
-            terms.append(Term(label, t, col, variants(t, use_synonyms)))
+            if col == "s_recog":  # 인정번호: '제2009-080호'든 '2009-80'이든 같은 번호로
+                keys = recog_keys(t)
+                alts = [f"{SEP}{k}{SEP}" for k in keys] or [normalize(t)]
+            else:
+                alts = variants(t, use_synonyms)
+            terms.append(Term(label, t, col, alts))
     return terms
 
 

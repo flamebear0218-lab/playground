@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
+from hff.links import recog_keys, row_key
+
 # 받을 서비스: 품목제조 신고사항(I0030), 기능성 원료인정(I-0040), 개별인정형(I-0050)
 SERVICES = ["I0030", "I-0040", "I-0050"]
 
@@ -58,17 +60,20 @@ SEARCH_COLS = {
         "s_company": ["company"],
         "s_category": ["category"],
         "s_report": ["report_no"],
+        "s_recog": [],   # 원재료에 적힌 인정번호들 '|2009-80|2010-5|' (아래 recog_value)
     },
     "recognized": {
         "s_name": ["raw_name"],
         "s_func": ["functionality"],
         "s_company": ["company"],
         "s_report": ["recog_no"],
+        "s_recog": [],
     },
     "individual": {
         "s_name": ["raw_name"],
         "s_func": ["functionality"],
         "s_report": ["recog_no"],
+        "s_recog": [],
     },
 }
 
@@ -103,6 +108,16 @@ def search_value(values: list[str]) -> str:
     return SEP + SEP.join(parts) + SEP if parts else ""
 
 
+def recog_value(table: str, rec: dict) -> str:
+    """인정번호 칸: 모양이 제각각인 인정번호를 '연도-번호'로 맞춰 '|2009-80|' 꼴로 담는다."""
+    if table == "products":
+        keys = recog_keys(rec.get("raw_materials", "") + " " + rec.get("indiv_raw", ""))
+    else:
+        k = row_key(rec)
+        keys = [k] if k else []
+    return SEP + SEP.join(keys) + SEP if keys else ""
+
+
 def create_tables(con: sqlite3.Connection) -> None:
     for table, cols in TABLES.values():
         names = list(cols.values())
@@ -123,6 +138,7 @@ def insert_rows(con: sqlite3.Connection, service: str, rows: list[dict]) -> None
     # 번호 순으로 정렬해 넣는다 (같은 데이터면 같은 파일이 나오게)
     for r in sorted(rows, key=lambda r: str(r.get(next(iter(cols)), ""))):
         rec = {ours: (r.get(api) or "").strip() for api, ours in cols.items()}
-        s_vals = [search_value([rec[f] for f in fields]) for fields in s_cols.values()]
+        s_vals = [search_value([rec[f] for f in fields]) if fields else recog_value(table, rec)
+                  for fields in s_cols.values()]
         data.append([rec[n] for n in names] + s_vals + ["".join(s_vals)])
     con.executemany(sql, data)

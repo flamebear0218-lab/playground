@@ -6,6 +6,8 @@ import streamlit as st
 from PIL import Image
 
 from hff.highlight import mark
+from hff.links import RecogIndex, functional_raws, row_key
+from hff.schema import strip_parens
 from hff.search import FIELDS, LIMIT, count, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
@@ -36,6 +38,14 @@ def get_con():
 
 
 con = get_con()
+
+
+@st.cache_resource
+def get_index():
+    return RecogIndex(con)
+
+
+idx = get_index()
 
 TABS = {"products": "제품 (품목제조신고)", "recognized": "기능성 원료 인정현황", "individual": "개별인정형 원료"}
 COMPARE_MAX = 3
@@ -116,18 +126,24 @@ def on_reset() -> None:
     st.session_state["shape"] = "전체"
 
 
-def on_company(table: str, company: str) -> None:
-    """업소명을 누르면: 그 업소의 제품 전체 보기 (제품 탭, 조건 하나 = 업소명)."""
+def goto(table: str, label: str, query: str) -> None:
+    """다른 탭(또는 같은 탭)으로 가서 조건 하나로 새로 찾기."""
     for t in TABS:
         _reset_selection(t)
-    for rid in st.session_state["rows_products"]:
-        _clear_row("products", rid)
-    first = st.session_state["rows_products"][0]
-    st.session_state["rows_products"] = [first]
-    st.session_state[f"f_products_{first}"] = "업소명"
-    st.session_state[f"q_products_{first}"] = company
-    st.session_state["shape"] = "전체"
-    st.session_state["tab"] = TABS["products"]
+    for rid in st.session_state[f"rows_{table}"]:
+        _clear_row(table, rid)
+    first = st.session_state[f"rows_{table}"][0]
+    st.session_state[f"rows_{table}"] = [first]
+    st.session_state[f"f_{table}_{first}"] = label
+    st.session_state[f"q_{table}_{first}"] = query
+    if table == "products":
+        st.session_state["shape"] = "전체"
+    st.session_state["tab"] = TABS[table]
+
+
+def on_company(table: str, company: str) -> None:
+    """업소명을 누르면: 그 업소의 제품 전체 보기."""
+    goto("products", "업소명", company)
 
 
 # ---------- 화면 조각 ----------
@@ -162,10 +178,61 @@ def show_detail(table: str, r: dict, words: list[str]) -> None:
         st.button(f"🏢 {r['company']} — 이 업소 제품 전체 보기", key=f"co_{table}",
                   on_click=on_company, args=(table, r["company"]))
     st.caption(_html_meta(table, r))
+    if table == "products":
+        raw_info(r)
+    else:
+        users_link(table, r)
     for col, label in v["body"].items():
         if r.get(col):
             st.markdown(f"**{label}**")
             st.markdown(f"<div class='hff-text'>{mark(r[col], words)}</div>", unsafe_allow_html=True)
+
+
+def _short(text: str, n: int = 90) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def raw_info(r: dict) -> None:
+    """제품의 기능성 원재료 → 원료 탭 연결."""
+    raws = functional_raws(r)
+    if not raws:
+        return
+    with st.expander(f"🧪 기능성 원료 정보 ({len(raws)}종)", expanded=True):
+        for i, (raw, keys) in enumerate(raws):
+            refs = [ref for k in keys for ref in idx.find(k)]
+            c1, c2 = st.columns([5, 1.6], vertical_alignment="center")
+            if refs:
+                lines = []
+                for ref in refs:
+                    kind = "개별인정형" if ref.table == "individual" else "기능성 원료 인정"
+                    intake = ref.row.get("daily_intake") or " ~ ".join(
+                        x for x in [ref.row.get("intake_low"), ref.row.get("intake_high")] if x)
+                    lines.append(f"<span style='color:#888'>[{kind}]</span> {mark(_short(ref.row.get('functionality')), [])}"
+                                 + (f" <span style='color:#888'>· 1일 {mark(_short(intake, 40), [])}</span>" if intake else ""))
+                c1.markdown(f"**{mark(raw, [])}**<br>" + "<br>".join(lines), unsafe_allow_html=True)
+                ref = refs[0]
+                c2.button("원료 탭에서 보기", key=f"rawgo_{i}", use_container_width=True,
+                          on_click=goto, args=(ref.table, "인정번호", keys[0]))
+            else:
+                bare = strip_parens(raw).strip()
+                c1.markdown(f"**{mark(raw, [])}** <span style='color:#888'>· 고시형 원료 (건강기능식품공전 기준)</span>",
+                            unsafe_allow_html=True)
+                c2.button("이 원료 쓴 제품", key=f"rawgo_{i}", use_container_width=True,
+                          on_click=goto, args=("products", "원재료", bare))
+
+
+def users_link(table: str, r: dict) -> None:
+    """원료 → 이 원료를 쓴 제품."""
+    key = row_key(r)
+    if not key:
+        return
+    n = search(con, "products", [("인정번호", key)]).total
+    if n:
+        st.button(f"📦 이 원료를 쓴 제품 {n:,}건 보기", key=f"users_{table}",
+                  on_click=goto, args=("products", "인정번호", key))
+    else:
+        st.caption("이 원료를 원재료로 적은 제품을 찾지 못했어요.")
 
 
 def show_compare(table: str, picked: list[dict], words: list[str]) -> None:
