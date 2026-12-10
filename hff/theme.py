@@ -8,10 +8,10 @@ PATH = "theme.json"
 
 # 이름: (기본값, 설명)
 DEFAULT = {
-    "menu_bg": "#1f2d4a",       # 왼쪽 메뉴 배경
-    "menu_text": "#e8edf7",     # 왼쪽 메뉴 글자
-    "menu_active": "#3b5288",   # 지금 보고 있는 메뉴 / 강조 색
-    "highlight": "#fff3a3",     # 찾은 말 칠하는 색
+    "menu_bg": "#26221f",       # 왼쪽 메뉴 배경
+    "menu_text": "#efe9e4",     # 왼쪽 메뉴 글자
+    "menu_active": "#e4572e",   # 지금 보고 있는 메뉴 / 강조 색
+    "highlight": "#ffe1d3",     # 찾은 말 칠하는 색
     "font_scale": 100,          # 글자 크기 (%)
     "radius": 10,               # 카드·상자 모서리 둥글기 (px)
     "show_brand": True,         # 메뉴 아래 사이트 이름 보이기

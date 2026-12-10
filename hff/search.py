@@ -26,14 +26,18 @@ FEW = 5        # 모든 단어가 맞는 결과가 이보다 적으면 '일부�
 # 화면에 보이는 검색 기준 이름 → 사본 칸
 FIELDS = {
     "products": {"전체": "search_text", "제품명": "s_name", "원재료": "s_raw", "기능성": "s_func",
-                 "업소명": "s_company", "품목분류": "s_category", "신고번호": "s_report", "인정번호": "s_recog"},
+                 "업소명": "s_company", "품목분류": "s_category", "제형": "shape", "섭취방법": "intake",
+                 "주의사항": "caution", "기준규격": "standard", "포장재질": "packaging",
+                 "포장방법": "packaging_method", "소비기한": "shelf_life",
+                 "신고번호": "s_report", "인정번호": "s_recog"},
     "recognized": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func",
                    "업소명": "s_company", "인정번호": "s_recog"},
     "individual": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "인정번호": "s_recog"},
     "notified": {"전체": "search_text", "원료명": "s_name", "기능성": "s_func", "지표성분": "s_indicator"},
     # 일반식품: '전체'는 합친 칸 없이 여러 칸을 하나씩 본다(*)
     "foods": {"전체": "*", "제품명": "s_name", "원재료": "s_raw", "업소명": "s_company",
-              "식품유형": "s_type", "보고번호": "report_no"},
+              "식품유형": "s_type", "용법": "usage", "성상": "dispos", "포장재질": "packaging",
+              "소비기한": "shelf_life", "업종": "industry", "보고번호": "report_no"},
 }
 ANY_COLS = {"foods": ["s_name", "s_raw", "s_company", "s_type"]}
 # 정렬 기준 칸 (최근 것 먼저)
@@ -133,9 +137,16 @@ def _like(v: str) -> str:
     return "%" + v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
+def _expr(col: str) -> str:
+    """검색용 사본 칸(s_…)은 이미 띄어쓰기를 뺀 꼴. 원래 칸(포장재질 등)은 찾을 때 띄어쓰기를 뺀다."""
+    if col.startswith("s_") or col == "search_text":
+        return col
+    return f"REPLACE(REPLACE(LOWER({col}), ' ', ''), char(10), '')"
+
+
 def _term_sql(t: Term, table: str = "") -> tuple[str, list[str]]:
     cols = ANY_COLS.get(table, []) if t.col == "*" else [t.col]
-    sql = "(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in cols for _ in t.alts) + ")"
+    sql = "(" + " OR ".join(f"{_expr(c)} LIKE ? ESCAPE '\\'" for c in cols for _ in t.alts) + ")"
     return sql, [_like(a) for _ in cols for a in t.alts]
 
 

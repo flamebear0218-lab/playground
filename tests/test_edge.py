@@ -82,3 +82,11 @@ def test_mark_does_not_break_html():
 
 def test_mark_overlap_merged():
     assert mark("홍삼홍삼", ["홍삼", "삼홍"]) == "<mark>홍삼홍삼</mark>"
+
+
+def test_search_raw_columns(edge):
+    # 포장재질·제형처럼 사본 칸이 없는 칸도 찾는다 (띄어쓰기·대소문자 무시)
+    assert nos(search(edge, "products", [("포장재질", "pet재질")]).rows) == ["E15"]
+    assert nos(search(edge, "products", [("포장재질", "알루미늄 캡")]).rows) == ["E15"]
+    assert "E15" in nos(search(edge, "products", [("제형", "액상")]).rows)
+    assert search(edge, "products", [("포장재질", "유리")]).total == 0

@@ -32,6 +32,8 @@ TABLES = {
         "CAP_RAWMTRL_NM": "cap_raw",          # 캡슐 원재료
         "POG_DAYCNT": "shelf_life",           # 소비기한
         "STDR_STND": "standard",              # 기준규격
+        "FRMLC_MTRQLT": "packaging",          # 포장재질
+        "FRMLC_MTHD": "packaging_method",     # 포장방법
         "LAST_UPDT_DTM": "updated",           # 최종 수정일
     }),
     "I-0040": ("recognized", {

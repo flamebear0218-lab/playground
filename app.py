@@ -20,7 +20,7 @@ from hff.store import GitHubStore, LocalStore
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 투명한 그림(아무것도 안 보이게)
-APP_TITLE = "FromSon Portal"
+APP_TITLE = "FromSon"
 APP_SUB = "일반식품·건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=Image.new("RGBA", (16, 16), (0, 0, 0, 0)),
                    layout="wide", initial_sidebar_state="expanded")
@@ -47,9 +47,9 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .st-key-crumb{gap:.35rem !important;margin-bottom:-.4rem}
 .st-key-crumb [data-testid="stPageLink"] a{padding:0;min-height:0;background:none}
 .st-key-crumb [data-testid="stPageLink"] p{font-size:.85rem;color:#7b8794}
-.st-key-crumb [data-testid="stPageLink"] a:hover p{color:#3b5288;text-decoration:underline}
+.st-key-crumb [data-testid="stPageLink"] a:hover p{color:#e4572e;text-decoration:underline}
 .st-key-crumb .hff-sep{font-size:.85rem;color:#b4bcc8}
-.st-key-crumb .hff-here{font-size:.85rem;font-weight:700;color:#1f2d4a}
+.st-key-crumb .hff-here{font-size:.85rem;font-weight:700;color:#26221f}
 .st-key-crumb [data-testid="stMarkdownContainer"] p{margin:0;line-height:1.5}
 .st-key-crumb [data-testid="stIconMaterial"]{display:none}
 .st-key-crumb [data-testid="stPageLink"] a span:first-child:has([data-testid="stIconMaterial"]){display:none}
@@ -63,13 +63,15 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .st-key-crumb p{margin:0 !important;line-height:1.5 !important;font-size:.85rem !important}
 [data-testid="stLogoLink"]{border:none !important;outline:none !important;box-shadow:none !important;background:none !important}
 /* 메인 화면 카드 */
-.hff-card{border:1px solid #e3e8f0;padding:1rem 1.1rem;background:#fff;height:100%}
+.hff-card{border:1px solid #ebe5df;padding:1rem 1.1rem;background:#fff;height:100%}
 .hff-card h4{margin:0 0 .3rem 0;font-size:1.02rem}
 .hff-card p{margin:0;color:#6b7684;font-size:.86rem;line-height:1.5}
-.hff-kpi{background:#f5f7fb;padding:.6rem .9rem}
+.hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}
-.hff-login{max-width:460px;margin:8vh auto 0;padding:2rem 2.2rem;border:1px solid #e3e8f0;border-radius:14px;
-  background:#fff;box-shadow:0 6px 24px rgba(31,45,74,.08)}
+.hff-login{max-width:460px;margin:8vh auto 0;padding:2rem 2.2rem;border:1px solid #ebe5df;border-radius:14px;
+  background:#fff;box-shadow:0 6px 24px rgba(38,34,31,.08)}
+/* 메뉴 카드: 모두 같은 높이, '열기'는 맨 아래 */
+[class*="st-key-card_"]{min-height:10.5rem;justify-content:space-between}
 .hff-kpi .l{font-size:.8rem;color:#6b7684}
 </style>""", unsafe_allow_html=True)
 
@@ -160,7 +162,8 @@ VIEW = {
         "meta": {"report_no": "신고번호", "category": "분류", "shape": "제형", "permit_date": "신고일자", "shelf_life": "소비기한"},
         "body": {"functionality": "주된 기능성", "intake": "섭취방법", "caution": "섭취 시 주의사항",
                  "raw_materials": "기능성 원재료", "indiv_raw": "개별 원재료", "etc_raw": "기타 원재료",
-                 "cap_raw": "캡슐 원재료", "standard": "기준규격"},
+                 "cap_raw": "캡슐 원재료", "standard": "기준규격", "packaging": "포장재질",
+                 "packaging_method": "포장방법"},
     },
     "recognized": {
         "list": {"raw_name": "원료명", "recog_no": "인정번호", "company": "업소명", "permit_date": "인정일자"},
@@ -490,9 +493,10 @@ def results(table: str, res, words: list[str]) -> None:
                       selection_mode="multi-row", key=f"df_{table}", height=min(420, 38 + 35 * len(df)))
     csv_cols = ["report_no", "name", "company", "industry", "shape", "category", "permit_date", "shelf_life",
                 "functionality", "intake", "caution", "raw_materials", "indiv_raw", "etc_raw", "cap_raw",
-                "standard"] if table == "products" else list(dict.fromkeys([*v["list"], *v["meta"], *v["body"]]))
+                "standard", "packaging", "packaging_method"] if table == "products" else list(dict.fromkeys([*v["list"], *v["meta"], *v["body"]]))
     labels = {**v["list"], **v["meta"], **v["body"], "report_no": "신고번호", "industry": "업종",
-              "shelf_life": "소비기한", "name": "제품명", "company": "업소명"}
+              "shelf_life": "소비기한", "name": "제품명", "company": "업소명", "packaging": "포장재질",
+              "packaging_method": "포장방법"}
     csv = pd.DataFrame([{labels.get(c, c): r.get(c, "") for c in csv_cols} for r in rows])
     st.download_button("⬇ 목록 내려받기 (CSV·엑셀용)", csv.to_csv(index=False).encode("utf-8-sig"),
                        file_name=f"{table}_검색결과.csv", mime="text/csv", key=f"csv_{table}")
@@ -538,17 +542,9 @@ def tab(table: str) -> None:
         food_waiting()
         return
     conds = condition_rows(table)
-    shape = None
-    c1, c2, _ = st.columns([1.2, 1.2, 4.75], vertical_alignment="bottom")
-    if table == "products":
-        restore("shape", "전체", allowed=["전체"] + shapes(con))
-        s = c1.selectbox("제형", ["전체"] + shapes(con), key="shape")
-        _saved()["shape"] = s
-        shape = None if s == "전체" else s
-        c2.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
-    else:
-        c1.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
-    if not any(t.strip(" ,") for _, t in conds) and not shape:
+    st.button("＋ 조건 추가", key=f"add_{table}", on_click=on_add, args=(table,))
+    shape = None  # 제형은 이제 '기준'에서 고른다
+    if not any(t.strip(" ,") for _, t in conds):
         return
     ver = FOOD_VERSION if table == "foods" else VERSION
     res = cached_search(ver, table, tuple(conds), shape)
@@ -605,7 +601,7 @@ def current_email() -> str:
 
 def login_screen() -> None:
     contact = secret("contact", default="")  # 연락처는 코드(공개 저장소)가 아니라 Secrets에 둔다
-    st.markdown(f"<div class='hff-login'><img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' style='height:44px'>"
+    st.markdown(f"<div class='hff-login'><img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' style='height:64px'>"
                 "<p style='color:#4b5563;margin:.8rem 0 .4rem'>관리자에게 사용 권한을 받은 뒤,<br>"
                 "구글 계정으로 로그인해 주세요.</p>"
                 + (f"<p style='color:#8a94a3;font-size:.85rem;margin:0'>문의: {contact}</p>" if contact else "")
@@ -761,7 +757,7 @@ def cards(items: list) -> None:
     cols = st.columns(4)
     for i, (title, desc, pg) in enumerate(items):
         with cols[i % 4]:
-            with st.container(border=True):
+            with st.container(border=True, key=f"card_{pg.url_path or 'home'}"):
                 st.markdown(f"<div class='hff-card' style='border:none;padding:0'><h4>{title}</h4>"
                             f"<p>{desc}</p></div>", unsafe_allow_html=True)
                 st.page_link(pg, label="열기 →")
@@ -819,7 +815,7 @@ def home_results(q: str) -> None:
 
 def home() -> None:
     crumb("홈")
-    st.image(str(LOGO_LIGHT), width=360)
+    st.image(str(LOGO_LIGHT), width=260)
     st.caption(f"{APP_SUB} · 식품의약품안전처 식품안전나라 공공데이터를 한곳에서 찾고 비교합니다.")
 
     # 통합검색

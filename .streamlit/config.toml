@@ -3,4 +3,4 @@ gatherUsageStats = false
 
 [theme]
 # 슬라이더·체크박스 같은 기본 부품 색 (버튼·메뉴 색은 관리 > 화면 꾸미기에서)
-primaryColor = "#3b5288"
+primaryColor = "#e4572e"
