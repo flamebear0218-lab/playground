@@ -1,0 +1,65 @@
+name: 일반식품 갱신
+
+# 매일 새벽(한국 05:47) 바뀐 것만 받아 반영. 식품안전나라 호출 하루 약 10회.
+# 7일 넘게 멈추면 실패로 끝나고 GitHub가 메일로 알린다 → CSV를 다시 받아 food-raw에 올리고 'full'로 실행.
+on:
+  schedule:
+    - cron: "47 20 * * *"   # UTC 20:47 = 한국 05:47
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "update(바뀐 것만) 또는 full(CSV로 새로 만들기)"
+        default: update
+  push:
+    branches: ["claude/**"]
+    paths:
+      - ".github/workflows/food-update.yml"
+      - "scripts/build_food.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: food-update
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 정답지 시험
+        run: pip install pytest && python -m pytest -q
+      - name: 방식 정하기
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then MODE=update; fi
+          # 검색 파일이 아직 없으면 처음이므로 full
+          if ! gh release view food-db >/dev/null 2>&1; then MODE=full; fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "방식: $MODE"
+      - name: 만들기 / 고치기
+        env:
+          FOODSAFETY_API_KEY: ${{ secrets.FOODSAFETY_API_KEY }}
+        run: python scripts/build_food.py ${{ steps.mode.outputs.mode }}
+      - name: 검색 파일 올리기 (Release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view food-db >/dev/null 2>&1 || \
+            gh release create food-db --title "일반식품 검색 파일 (자동)" --notes "GitHub Actions가 매일 자동으로 고칩니다."
+          gh release upload food-db data/food.sqlite.xz --clobber
+      - name: 판 표시 저장(커밋)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add data/food.version
+          git diff --cached --quiet || git commit -m "일반식품 갱신 $(cat data/food.version)"
+          git push

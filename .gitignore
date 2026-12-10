@@ -230,3 +230,7 @@ __marimo__/
 data/hff.sqlite
 data/hff.tmp
 data/hff.version
+data/food.sqlite
+data/food.sqlite.xz
+data/food.local_version
+data/food.download

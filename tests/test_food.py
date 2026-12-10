@@ -1,0 +1,76 @@
+"""정답지 시험: 일반식품 만들기 · 매일 바뀐 것 반영."""
+import csv
+import gzip
+import sqlite3
+
+from hff import food
+
+
+def _csv_gz(path, rows):
+    with gzip.open(path, "wt", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _p(no, name, typ="김치류", date="20250101", company="시험식품"):
+    return {"PRDLST_REPORT_NO": no, "PRDLST_NM": name, "BSSH_NM": company, "PRDLST_DCNM": typ,
+            "PRMS_DT": date, "POG_DAYCNT": "제조일로부터 30일", "USAGE": "그대로 섭취"}
+
+
+def _r(no, raw, name="", date="20250101"):
+    return {"PRDLST_REPORT_NO": no, "PRDLST_NM": name, "BSSH_NM": "시험식품", "PRDLST_DCNM": "김치류",
+            "PRMS_DT": date, "RAWMTRL_NM": raw, "CHNG_DT": "20250101"}
+
+
+def make(tmp_path):
+    _csv_gz(tmp_path / "I1250.csv.gz", [_p("F1", "포기김치"), _p("F2", "깍두기", date="20240101")])
+    _csv_gz(tmp_path / "C002.csv.gz", [_r("F1", "배추(국산), 고춧가루, 젓갈"), _r("F2", "무, 고춧가루")])
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    assert food.build_from_csv(con, tmp_path / "I1250.csv.gz", tmp_path / "C002.csv.gz") == (2, 2)
+    return con
+
+
+def get(con, no):
+    return dict(con.execute("SELECT * FROM foods WHERE report_no=?", (no,)).fetchone())
+
+
+def test_build_joins_products_and_raws(tmp_path):
+    con = make(tmp_path)
+    r = get(con, "F1")
+    assert (r["name"], r["food_type"], r["raw"]) == ("포기김치", "김치류", "배추(국산), 고춧가루, 젓갈")
+    assert "|배추,고춧가루,젓갈|" in r["s_raw"]          # 괄호 뺀 꼴도 검색 칸에
+    assert "usage" not in r                              # 크기 때문에 뺀 칸
+
+
+def test_product_update_keeps_raw(tmp_path):
+    con = make(tmp_path)
+    food.upsert_products(con, [_p("F1", "포기김치 (리뉴얼)")])  # 제품 정보만 바뀜
+    r = get(con, "F1")
+    assert r["name"] == "포기김치 (리뉴얼)" and r["raw"] == "배추(국산), 고춧가루, 젓갈"
+    assert "포기김치(리뉴얼)" in r["s_name"]
+
+
+def test_raw_update_keeps_product(tmp_path):
+    con = make(tmp_path)
+    food.upsert_raws(con, [_r("F2", "무, 고춧가루, 새우젓")])
+    r = get(con, "F2")
+    assert r["raw"] == "무, 고춧가루, 새우젓" and r["shelf_life"] == "제조일로부터 30일"
+
+
+def test_new_product_from_raw_first(tmp_path):
+    # 원재료 변경분이 제품보다 먼저 와도 줄이 생기고, 나중에 제품 정보가 채워진다
+    con = make(tmp_path)
+    food.upsert_raws(con, [_r("F3", "오이, 소금", name="오이소박이")])
+    assert get(con, "F3")["name"] == "오이소박이"
+    food.upsert_products(con, [_p("F3", "오이소박이", typ="김치류")])
+    r = get(con, "F3")
+    assert r["raw"] == "오이, 소금" and r["shelf_life"] == "제조일로부터 30일"
+
+
+def test_meta(tmp_path):
+    con = make(tmp_path)
+    assert food.get_meta(con, "updated_through") is None
+    food.set_meta(con, "updated_through", "20261210")
+    assert food.get_meta(con, "updated_through") == "20261210"
