@@ -13,7 +13,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-from hff import access, food, theme, vocab
+from hff import access, ai, food, theme, vocab
 from hff.highlight import mark
 from hff.searchbox import searchbox
 from hff.links import NotifiedIndex, RecogIndex, functional_raws, intake_text, row_key
@@ -92,6 +92,11 @@ section[data-testid="stSidebar"] [data-testid="stSidebarLogo"]{display:none !imp
 [class*="st-key-grp_"] [data-testid="stPageLink"] p{font-size:1.15rem;font-weight:800;color:#26221f}
 [class*="st-key-grp_"] [data-testid="stPageLink"] a:hover p{color:#e4572e}
 [class*="st-key-grp_"] [data-testid="stIconMaterial"]{display:none}
+/* AI 답변 칸 */
+.st-key-aibox{border-color:#f0c9b9 !important;background:#fffaf7}
+.hff-ai-tag{font-size:.78rem;color:#9a8f86;margin-left:.4rem;font-weight:400}
+.hff-ai-src{font-size:.82rem;color:#8a8077;margin:.4rem 0 .1rem}
+.hff-ai-kind{font-size:.75rem;color:#e4572e;border:1px solid #f0c9b9;border-radius:4px;padding:0 .3rem;margin-right:.3rem}
 .hff-label{font-size:.875rem;margin-bottom:.25rem;color:inherit}
 .hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}
@@ -945,6 +950,97 @@ def home_results(q: str) -> None:
                              hide_index=True, width="stretch")
 
 
+# ---------- AI 질의 ----------
+AI_TTL = 7 * 24 * 3600  # 같은 질문은 7일 동안 저장해 둔 답을 다시 쓴다
+
+
+@st.cache_resource(show_spinner=False)
+def ai_client():
+    if os.environ.get("HFF_FAKE_AI"):  # 내 컴퓨터에서 화면만 시험할 때 (비용 0원)
+        return ai.DevFakeClient()
+    key = secret("anthropic", "api_key")
+    if not key:
+        return None
+    import anthropic
+    return anthropic.Anthropic(api_key=key, timeout=60.0)
+
+
+@st.cache_resource(show_spinner=False)
+def ai_limiter() -> ai.DailyLimit:
+    try:
+        n = int(secret("ai_daily_limit", default=100))
+    except (TypeError, ValueError):
+        n = 100
+    return ai.DailyLimit(n)
+
+
+@st.cache_resource(show_spinner=False)
+def ai_saved() -> dict:
+    return {}  # (데이터 판, 질문) → (저장 시각, 답)
+
+
+def ai_answer(q: str) -> tuple[ai.Answer, bool]:
+    """(답, 저장해 둔 답인지). 같은 질문·같은 데이터면 다시 묻지 않는다 (비용 0원)."""
+    import time
+    key = (VERSION, FOOD_VERSION, vocab.normalize(q))
+    saved = ai_saved()
+    hit = saved.get(key)
+    if hit and time.time() - hit[0] < AI_TTL:
+        return hit[1], True
+    hv = hff_vocab(VERSION)
+    terms = ai.extract_terms(q, hv["_raw"] + hv["_names"])
+    evidence = ai.gather(con, con_for("foods"), terms)
+    ans = ai.ask(ai_client(), q, evidence, terms, ai_limiter())
+    if ans.status in ("answer", "not_in_data", "unclear", "not_found"):
+        if len(saved) > 500:
+            saved.pop(next(iter(saved)))
+        saved[key] = (time.time(), ans)
+    return ans, False
+
+
+def ai_box(q: str) -> None:
+    """통합검색 위의 AI 답변 칸. 문장으로 물으면 바로, 단어만이면 버튼을 눌러야 묻는다."""
+    if ai_client() is None:
+        return
+    auto = ai.looks_like_question(q)
+    asked = st.session_state.get("_ai_asked") == q
+    with st.container(border=True, key="aibox"):
+        h1, h2 = st.columns([5, 1.3], vertical_alignment="center")
+        h1.markdown("**AI 답변** <span class='hff-ai-tag'>식품안전나라 자료 안에서만 답해요 · 참고용</span>",
+                    unsafe_allow_html=True)
+        if not (auto or asked):
+            if h2.button("AI에게 묻기", key="ai_go", width="stretch"):
+                st.session_state["_ai_asked"] = q
+                st.rerun()
+            st.caption("문장으로 물어보면(예: 비타민D 1일 섭취량이 얼마야?) 바로 AI가 답해요.")
+            return
+        with st.spinner("근거를 찾고 답을 만드는 중…"):
+            ans, cached = ai_answer(q)
+        note = ai.STATUSES.get(ans.status, "")
+        if ans.status in ("answer", "not_in_data", "unclear"):
+            st.markdown(ans.text)
+            if ans.status != "answer" and note and note not in ans.text:
+                st.caption(note)
+        else:
+            st.info(ans.text)
+        if ans.used:
+            st.markdown("<div class='hff-ai-src'>근거</div>", unsafe_allow_html=True)
+            for i, e in enumerate(ans.used):
+                c1, c2 = st.columns([6, 1], vertical_alignment="center")
+                c1.markdown(f"<span class='hff-ai-kind'>{e.kind}</span> {mark(e.title, [])}", unsafe_allow_html=True)
+                c2.button("열기", key=f"ai_open_{i}", width="stretch", on_click=goto, args=(e.table, e.field, e.value))
+        bits = []
+        if ans.terms:
+            bits.append("찾은 말: " + ", ".join(ans.terms))
+        if cached:
+            bits.append("저장해 둔 답 (다시 묻지 않아 비용 0원)")
+        bits.append(f"오늘 남은 AI 질문 {ai_limiter().left()}회")
+        if ROLE == "admin" and ans.tokens != (0, 0):
+            won = (ans.tokens[0] * 0.10 + ans.tokens[1] * 0.50) / 1e6 * 1450
+            bits.append(f"이번 질문 약 {won:.1f}원 (입력 {ans.tokens[0]:,} · 출력 {ans.tokens[1]:,} 토큰)")
+        st.caption(" · ".join(bits))
+
+
 def home() -> None:
     st.markdown(f"<img src='{logo_data_uri(LOGO_LIGHT)}' alt='{APP_TITLE}' class='hff-homelogo'>",
                 unsafe_allow_html=True)
@@ -959,7 +1055,15 @@ def home() -> None:
         c2.button("검색", type="primary", width="stretch", key="home_go")  # 엔터로도 찾아진다
     sync_url("home")
     if q.strip(" ,"):
-        home_results(q)
+        ai_box(q)
+        search_q = q
+        if ai.looks_like_question(q):  # 문장으로 물었으면 아래 결과는 질문에서 뽑은 말로 찾는다
+            hv = hff_vocab(VERSION)
+            terms = ai.extract_terms(q, hv["_raw"] + hv["_names"])
+            if terms:
+                search_q = ", ".join(terms)
+                st.caption(f"아래 검색 결과는 질문에서 뽑은 말 **{search_q}**(으)로 찾았어요.")
+        home_results(search_q)
 
     # 메뉴 카드 (묶음 이름은 누르면 그 묶음 화면으로)
     groups: dict[str, list[str]] = {}
