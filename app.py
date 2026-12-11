@@ -969,7 +969,7 @@ def ai_client():
 @st.cache_resource(show_spinner=False)
 def ai_limiter() -> ai.DailyLimit:
     try:
-        n = int(secret("ai_daily_limit", default=100))
+        n = int(secret("ai_daily_limit", default=0))
     except (TypeError, ValueError):
         n = 100
     return ai.DailyLimit(n)
@@ -978,7 +978,7 @@ def ai_limiter() -> ai.DailyLimit:
 @st.cache_resource(show_spinner=False)
 def ai_detail_limiter() -> ai.DailyLimit:
     try:
-        n = int(secret("ai_detail_daily_limit", default=20))
+        n = int(secret("ai_detail_daily_limit", default=0))
     except (TypeError, ValueError):
         n = 20
     return ai.DailyLimit(n)
@@ -1070,7 +1070,9 @@ def show_ai_answer(ans: ai.Answer, cached: bool, kind: str, left: int | None = N
         bits.append("찾은 말: " + ", ".join(ans.terms))
     if cached:
         bits.append("저장해 둔 답 (다시 묻지 않아 비용 0원)")
-    bits.append(f"오늘 남은 {'자세한 ' if kind == 'detail' else ''}AI 질문 {ai_limiter().left() if left is None else left}회")
+    n_left = ai_limiter().left() if kind == "fast" else left
+    if n_left is not None:  # 무제한이면 남은 횟수를 보이지 않는다
+        bits.append(f"오늘 남은 {'자세한 ' if kind == 'detail' else ''}AI 질문 {n_left}회")
     if ROLE == "admin" and ans.tokens != (0, 0):
         bits.append(f"{ans.model} · 이번 질문 약 {ai.cost_won(ans.model, ans.tokens):.1f}원 "
                     f"(입력 {ans.tokens[0]:,} · 출력 {ans.tokens[1]:,} 토큰)")

@@ -52,8 +52,8 @@ class Settings:
     store_token: str = ""             # 설정 저장소(비공개 GitHub 저장소) 열쇠
     anthropic_api_key: str = ""
     fake_ai: bool = False             # 시험용 가짜 AI (비용 0원)
-    ai_daily_limit: int = 100
-    ai_detail_daily_limit: int = 20
+    ai_daily_limit: int = 0           # 0 = 무제한 (사용자 결정). 다시 걸려면 .env에 숫자
+    ai_detail_daily_limit: int = 0
     ai_detail_model: str = "claude-sonnet-5-5"
 
     @property
@@ -81,7 +81,7 @@ class Settings:
             store_token=e("STORE_TOKEN", ""),
             anthropic_api_key=e("ANTHROPIC_API_KEY", ""),
             fake_ai=bool(e("HFF_FAKE_AI", "")),
-            ai_daily_limit=_int("AI_DAILY_LIMIT", 100),
-            ai_detail_daily_limit=_int("AI_DETAIL_DAILY_LIMIT", 20),
+            ai_daily_limit=_int("AI_DAILY_LIMIT", 0),
+            ai_detail_daily_limit=_int("AI_DETAIL_DAILY_LIMIT", 0),
             ai_detail_model=e("AI_DETAIL_MODEL", "claude-sonnet-5-5"),
         )

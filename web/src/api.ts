@@ -88,7 +88,7 @@ export type AiAnswer = {
   used: { kind: string; title: string; go: Go }[];
   terms: string[];
   cached: boolean;
-  left: number;
+  left: number | null; // null = 무제한
   detail: boolean;
   detail_name: string;
   cost?: { model: string; won: number; input: number; output: number };

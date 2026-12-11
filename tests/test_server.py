@@ -217,3 +217,11 @@ def test_unknown_api_path_is_404_not_page(client):
 def test_page_paths_accept_head(client):
     """감시 도구는 HEAD로 '살아 있니?'를 묻는다 → 405(허용 안 함)가 아니어야 한다."""
     assert client.head("/products").status_code != 405
+
+
+def test_ai_unlimited_by_default(data):
+    """기본 설정은 상한 없음 → 화면에 '남은 횟수'를 보이지 않게 left는 None."""
+    fake = FakeAI()
+    c = make_client(data, ai=fake)
+    answers = [c.post("/api/ai", json={"q": f"홍삼 {i}번째 질문 뭐야?"}).json() for i in range(3)]
+    assert all(a["status"] == "answer" and a["left"] is None for a in answers) and fake.calls == 3

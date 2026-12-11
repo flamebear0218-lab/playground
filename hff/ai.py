@@ -206,7 +206,8 @@ class Answer:
 
 
 class DailyLimit:
-    """하루 AI 질의 횟수 상한 (서버가 켜져 있는 동안 센다. 진짜 돈 상한은 Claude Console의 월 한도)."""
+    """하루 AI 질의 횟수 상한 (서버가 켜져 있는 동안 센다. 진짜 돈 상한은 Claude Console의 충전액·월 한도).
+    limit이 0 이하면 무제한 (2026-12 사용자 결정: 쓰는 사람이 적어 상한 없음). 무제한이면 left()는 None."""
 
     def __init__(self, limit: int):
         self.limit, self.day, self.used, self._lock = limit, "", 0, threading.Lock()
@@ -214,13 +215,21 @@ class DailyLimit:
     def _today(self) -> str:
         return dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%Y%m%d")
 
-    def left(self) -> int:
+    @property
+    def unlimited(self) -> bool:
+        return self.limit <= 0
+
+    def left(self) -> int | None:
+        if self.unlimited:
+            return None
         with self._lock:
             if self.day != self._today():
                 self.day, self.used = self._today(), 0
             return max(0, self.limit - self.used)
 
     def take(self) -> bool:
+        if self.unlimited:
+            return True
         with self._lock:
             if self.day != self._today():
                 self.day, self.used = self._today(), 0

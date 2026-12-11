@@ -192,7 +192,7 @@ function Answer({ ans, kind }: { ans: AiAnswer; kind: "fast" | "detail" }) {
   const bits: string[] = [];
   if (ans.terms.length && kind === "fast") bits.push("찾은 말: " + ans.terms.join(", "));
   if (ans.cached) bits.push("저장해 둔 답 (다시 묻지 않아 비용 0원)");
-  bits.push(`오늘 남은 ${kind === "detail" ? "자세한 " : ""}AI 질문 ${ans.left}회`);
+  if (ans.left !== null) bits.push(`오늘 남은 ${kind === "detail" ? "자세한 " : ""}AI 질문 ${ans.left}회`);
   if (me.role === "admin" && ans.cost)
     bits.push(
       `${ans.cost.model} · 이번 질문 약 ${ans.cost.won}원 (입력 ${ans.cost.input.toLocaleString()} · 출력 ${ans.cost.output.toLocaleString()} 토큰)`,

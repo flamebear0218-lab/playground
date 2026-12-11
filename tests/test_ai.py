@@ -103,3 +103,10 @@ def test_detail_uses_bigger_model_with_fallback():
 def test_cost_won():
     assert round(ai.cost_won("claude-haiku-5-5", (1_000_000, 0), 1000)) == 100
     assert round(ai.cost_won("claude-sonnet-5-5", (0, 1_000_000), 1000)) == 10000
+
+
+def test_zero_limit_means_unlimited():
+    """상한 0 = 무제한 (사용자 결정: 쓰는 사람이 적어 상한 없음). 몇 번을 물어도 막지 않는다."""
+    lim = ai.DailyLimit(0)
+    assert all(lim.take() for _ in range(500))
+    assert lim.unlimited and lim.left() is None
