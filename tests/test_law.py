@@ -28,7 +28,7 @@ ADMRUL_BODY = {"AdmRulService": {
     "조문내용": ["제1조(목적) 이 고시는 ...", "제 2 조 (정의) 이 고시에서 ...", "별도 문단"],
     "부칙": {"부칙내용": ["부칙", "이 고시는 발령한 날부터 시행한다."]},
     "별표": {"별표단위": [{"별표번호": "1", "별표제목": "기능성 원료", "별표내용": "원료 목록"}]},
-    "첨부파일": {"첨부파일명": "고시 전문.hwp", "첨부파일링크": "/LSW/flDownload.do?flSeq=9"},
+    "첨부파일": {"첨부파일명": ["서식.hwp", "고시 전문.hwp"], "첨부파일링크": ["/LSW/flDownload.do?flSeq=8", "/LSW/flDownload.do?flSeq=9"]},
 }}
 
 INTERP_BODY = {"CgmExpcService": {"법령해석일련번호": "77", "안건명": "식품 표시 관련", "안건번호": "26-0001",
@@ -102,8 +102,26 @@ def test_parse_admrul_splits_articles_and_attachments():
     meta, units = law.parse_admrul(ADMRUL_BODY)
     assert meta["title"] == "건강기능식품의 기준 및 규격" and meta["number"] == "제2026-1호"
     assert [u[1] for u in units if u[0] == "조문"] == ["제1조(목적)", "제2조(정의)", "본문"]
-    assert [u[0] for u in units][-3:] == ["부칙", "별표", "첨부"]
-    assert units[-1][3].endswith("flSeq=9") and units[-1][1] == "고시 전문.hwp"
+    assert [u[0] for u in units][-4:] == ["부칙", "별표", "첨부", "첨부"]  # 첨부파일 둘은 따로
+    assert units[-1][3].endswith("flSeq=9") and units[-1][1] == "고시 전문.hwp" and units[-2][1] == "서식.hwp"
+
+
+def test_admrul_items_get_their_own_lines_and_unnumbered_annex():
+    j = {"AdmRulService": {"행정규칙기본정보": {"행정규칙명": "가"},
+                           "조문내용": "제2조(적용범위) 다음 각 호와 같다.1. 수산동식물(조류를 말한다)2. 식품첨가물 제2조제1호 및 2023.8.10.",
+                           "별표": {"별표단위": {"별표번호": "0000", "별표제목": "조치", "별표내용": "내용"}}}}
+    _, units = law.parse_admrul(j)
+    assert units[0][2].splitlines() == ["제2조(적용범위) 다음 각 호와 같다.", "1. 수산동식물(조류를 말한다)",
+                                        "2. 식품첨가물 제2조제1호 및 2023.8.10."]
+    assert units[1][1] == "[별표] 조치"
+
+
+def test_article_text_starts_with_its_own_sentence_even_if_items_come_first():
+    # 실제 법제처 응답에서 항이 조문내용보다 앞에 와서 머리말이 뒤로 밀렸던 실수 (2026-12)
+    u = {"조문번호": "2", "조문여부": "조문", "조문제목": "정의", "항": {"호": [{"호내용": "1. 식품"}, {"호내용": "2. 기구"}]},
+         "조문내용": "제2조(정의) 용어의 뜻은 다음과 같다."}
+    _, units = law.parse_law({"법령": {"조문": {"조문단위": [u]}}})
+    assert units[0][2].splitlines() == ["제2조(정의) 용어의 뜻은 다음과 같다.", "1. 식품", "2. 기구"]
 
 
 def test_parse_interp_keeps_only_filled_parts():
@@ -159,7 +177,7 @@ def test_one_bad_doc_does_not_stop_the_rest_and_hides_oc(tmp_path):
     assert "SECRETOC" not in json.dumps(st, ensure_ascii=False) and "***" in json.dumps(st, ensure_ascii=False)
 
 
-def test_auth_failure_stops_and_is_reported(tmp_path):
+def test_auth_failure_stops_and_is_reported(tmp_path, monkeypatch):
     class Denied(FakeApi):
         def get(self, service, **params):
             raise law.AuthError("사용자 정보 검증에 실패하였습니다.")
@@ -168,6 +186,8 @@ def test_auth_failure_stops_and_is_reported(tmp_path):
     run = r.status()["runs"][0]
     assert not run["ok"] and "검증에 실패" in run["error"]
     assert not r.due()  # 실패 직후에는 바로 다시 하지 않는다 (1시간 뒤)
+    monkeypatch.setattr(law, "REV", "고친판")
+    assert r.due()  # 고친 코드가 올라오면 기다리지 않고 바로
 
 
 def test_due_rules(tmp_path, monkeypatch):
@@ -213,6 +233,9 @@ def test_api_detects_auth_error_and_non_json():
     assert "MYOC" not in str(e.value)
     with pytest.raises(law.LawError):
         law.Api("MYOC", http=Http(Resp("<html>점검 중</html>")), pause=0).get("lawSearch", target="eflaw")
+    # 긴 본문 속 '등록되지 않은'은 거절이 아니다 (실제로 고시 수집이 멈췄던 실수, 2026-12)
+    body = json.dumps({"AdmRulService": {"조문내용": "등록되지 않은 시설은 " + "가" * 3000}}, ensure_ascii=False)
+    assert "AdmRulService" in law.Api("MYOC", http=Http(Resp(body)), pause=0).get("lawService", target="admrul")
     j = law.Api("MYOC", http=Http(Resp('{"LawSearch": {"totalCnt": "0"}}')), pause=0).get("lawSearch", target="eflaw")
     assert j["LawSearch"]["totalCnt"] == "0"
 

@@ -27,10 +27,13 @@ MFDS = "식품의약품안전처"
 MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
-PARSER = "3"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "1"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+PARSER = "5"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
+REV = "2"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
+
+
+AUTH_WORDS = ("검증에 실패", "미신청", "등록되지 않은")
 
 
 class LawError(Exception):
@@ -113,10 +116,10 @@ def collect(node) -> list[str]:
     if isinstance(node, list):
         return [t for v in node for t in collect(v)]
     out: list[str] = []
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k.endswith("내용") or k in ("항", "호", "목"):
-                out += collect(v)
+    if isinstance(node, dict):  # 응답 속 순서와 상관없이: 자기 내용 먼저, 그다음 항 → 호 → 목
+        out += [t for k, v in node.items() if k.endswith("내용") for t in collect(v)]
+        for k in ("항", "호", "목"):
+            out += collect(node.get(k))
     return out
 
 
@@ -140,6 +143,8 @@ def _article_label(u: dict) -> str:
 
 def _annex(u: dict) -> tuple:
     no, br, kind, title = g(u, "별표번호"), g(u, "별표가지번호"), g(u, "별표구분") or "별표", g(u, "별표제목")
+    if no.isdigit() and int(no) == 0:  # 번호 없는 별표 ("0000")
+        no = ""
     if len(no) == 6 and no.isdigit():  # 조문번호처럼 번호 4자리 + 가지번호 2자리로 올 때
         no, br = no[:4], br or no[4:]
     try:
@@ -188,6 +193,14 @@ def parse_law(j) -> tuple[dict, list[tuple]]:
     return meta, units
 
 
+_ITEM = re.compile(r"(?<=[.)])\s*(?=(?:\d{1,2}|[가나다라마바사아자차카타파하])\.\s)")
+
+
+def split_items(text: str) -> str:
+    """행정규칙 조문은 '…같다.1. 수산물…2. …'처럼 호가 붙어 온다 → 호마다 줄을 바꾼다."""
+    return _ITEM.sub("\n", text)
+
+
 _ART = re.compile(r"^\s*(제\s*\d+\s*조(?:\s*의\s*\d+)?(?:\s*\([^)\n]*\))?)")
 
 
@@ -195,16 +208,18 @@ def parse_admrul(j) -> tuple[dict, list[tuple]]:
     info = owner(j, "행정규칙명") or {}
     units = []
     for s in listify(find(j, "조문내용")):
-        text = join(texts(s))
+        text = split_items(join(texts(s)))
         if text:
             m = _ART.match(text)
             units.append(("조문", m.group(1).replace(" ", "") if m else "본문", text, ""))
     units += _addenda(j)
     units += [_annex(u) for u in listify(find(j, "별표단위")) if isinstance(u, dict)]
     for u in listify(find(j, "첨부파일")):
-        if isinstance(u, dict) and g(u, "첨부파일명"):
-            link = g(u, "첨부파일링크")
-            units.append(("첨부", g(u, "첨부파일명"), "", WEB + link if link.startswith("/") else link))
+        if isinstance(u, dict):  # {첨부파일명: [ㄱ, ㄴ], 첨부파일링크: [ㄱ, ㄴ]} 처럼 나란히 온다
+            for name, link in zip(listify(u.get("첨부파일명")), listify(u.get("첨부파일링크"))):
+                name, link = clean(" ".join(texts(name))), clean(" ".join(texts(link)))
+                if name:
+                    units.append(("첨부", name, "", WEB + link if link.startswith("/") else link))
     meta = {"title": g(info, "행정규칙명"), "sub": g(info, "행정규칙종류"), "org": g(info, "소관부처명"),
             "effective": g(info, "시행일자"), "promulgated": g(info, "발령일자"), "number": g(info, "발령번호")}
     return meta, units
@@ -309,12 +324,15 @@ class Api:
                 time.sleep(3 * 2 ** attempt)
                 continue
             text = r.text
-            if "검증에 실패" in text or "미신청" in text or "등록되지 않은" in text:
-                raise AuthError(self.scrub(clean(text))[:300])
             try:
                 j = json.loads(text)
             except ValueError:
-                raise LawError(f"JSON이 아닌 응답 ({r.status_code}): {self.scrub(clean(text))[:300]}") from None
+                j = None
+            # 거절 안내는 짧은 글로 온다. 법령 본문에 '등록되지 않은' 같은 말이 있어도 거절로 착각하지 않게 (2026-12 실수)
+            if (j is None or len(text) < 2000) and any(w in text for w in AUTH_WORDS):
+                raise AuthError(self.scrub(clean(text))[:300])
+            if j is None:
+                raise LawError(f"JSON이 아닌 응답 ({r.status_code}): {self.scrub(clean(text))[:300]}")
             self.samples.setdefault(f"{service}:{params.get('target')}", j)
             return j
         raise last or LawError("알 수 없는 오류")
@@ -523,6 +541,10 @@ class Runner:
         """다시 모을 때인가: 모으는 방법이 바뀌었거나, 마지막 성공이 오래됐고 방금 실패한 게 아니면.
         (서버를 다시 켜서 중간에 끊긴 실행은 실패로 치지 않는다: 바로 이어서 한다)"""
         con = connect(self.path)
+        tried = con.execute("SELECT v FROM meta WHERE k='tried_rev'").fetchone()
+        if tried is None or tried[0] != REV:  # 새 코드로는 아직 안 해 봤다 → 바로
+            con.close()
+            return True
         rev = con.execute("SELECT v FROM meta WHERE k='rev'").fetchone()
         ok = con.execute("SELECT MAX(finished) FROM runs WHERE ok=1").fetchone()[0] or 0
         failed = con.execute("SELECT MAX(finished) FROM runs WHERE ok=0").fetchone()[0] or 0
@@ -542,6 +564,7 @@ class Runner:
         con = connect(self.path)
         api = self.api_factory()
         rid = con.execute("INSERT INTO runs (started) VALUES (?)", (time.time(),)).lastrowid
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('tried_rev', ?)", (REV,))
         con.commit()
         c = Collector(con, api, self._progress)
         ok, err = False, ""
