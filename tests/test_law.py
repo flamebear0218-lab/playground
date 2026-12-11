@@ -48,6 +48,11 @@ class FakeApi(law.Api):
         super().__init__("SECRETOC", http=object(), pause=0)
         self.routes, self.fail, self.log = routes, fail, []
         self.files: dict = {}
+        self.pages_web: dict = {}
+
+    def web(self, url, data=None):
+        self.log.append(("web", url))
+        return self.pages_web.get(url, "") if data is None else self.pages_web.get(("POST", url), '{"list": []}')
 
     def download(self, url):
         self.log.append(("download", url))

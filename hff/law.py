@@ -28,10 +28,11 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "6"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "6"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+REV = "7"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
 MAX_FILE = 150_000_000  # 파일 하나 150MB까지 (고시 전문 압축은 50MB가 넘기도 한다)
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
-KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
+KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례",
+         "guide": "식약처 안내서·지침", "fsk_qa": "식품안전나라 유권해석"}
 
 
 AUTH_WORDS = ("검증에 실패", "미신청", "등록되지 않은")
@@ -234,7 +235,13 @@ def parse_interp(j) -> tuple[dict, list[tuple]]:
     return meta, units
 
 
-PARSERS = {"law": parse_law, "admrul": parse_admrul, "mfds_expc": parse_interp, "expc": parse_interp}
+def parse_stored(j) -> tuple[dict, list[tuple]]:
+    """누리집에서 모은 것(안내서·유권해석): 저장할 때 단위까지 만들어 두었다."""
+    return {}, [tuple(u) for u in j.get("units", [])]
+
+
+PARSERS = {"law": parse_law, "admrul": parse_admrul, "mfds_expc": parse_interp, "expc": parse_interp,
+           "guide": parse_stored, "fsk_qa": parse_stored}
 
 
 def describe(kind: str, row: dict) -> dict:
@@ -294,6 +301,7 @@ class Api:
     def __init__(self, oc: str, http=None, pause: float = 0.25):
         self.oc, self.pause = oc, pause
         self.file_pause = 1.0 if pause else 0
+        self._robots: dict = {}
         self._http = http
         self.calls = 0
         self.samples: dict[str, object] = {}   # 종류별 첫 응답 (모양 확인용)
@@ -361,6 +369,40 @@ class Api:
             if len(r.content) > MAX_FILE:
                 raise LawError(f"파일이 너무 큼 ({len(r.content) // 1_000_000}MB)")
             return r.content
+        raise last or LawError("알 수 없는 오류")
+
+    def web(self, url: str, data: dict | None = None) -> str:
+        """누리집 화면 열기 (식약처·식품안전나라). robots.txt 가 막은 곳은 열지 않고, 1초씩 쉰다."""
+        import urllib.parse
+        import urllib.robotparser
+        host = urllib.parse.urlsplit(url).netloc
+        if host not in self._robots:
+            rp = urllib.robotparser.RobotFileParser()
+            try:
+                r = self.http().get(f"https://{host}/robots.txt")
+                rp.parse(r.text.splitlines() if r.status_code == 200 else [])
+            except Exception:  # noqa: BLE001
+                rp.parse([])
+            self._robots[host] = rp
+        if not self._robots[host].can_fetch("FromSON", url):
+            raise LawError(f"robots.txt 가 막은 주소: {url}")
+        last = None
+        for attempt in range(3):
+            time.sleep(self.file_pause)
+            self.calls += 1
+            try:
+                r = self.http().post(url, data=data) if data is not None else self.http().get(url)
+            except Exception as e:  # noqa: BLE001
+                last = LawError(f"연결 실패: {type(e).__name__}")
+                time.sleep(5 * 2 ** attempt)
+                continue
+            if r.status_code >= 500:
+                last = LawError(f"누리집 오류 {r.status_code}")
+                time.sleep(5 * 2 ** attempt)
+                continue
+            if r.status_code >= 400:
+                raise LawError(f"누리집 오류 {r.status_code}: {url}")
+            return r.text
         raise last or LawError("알 수 없는 오류")
 
     def pages(self, target: str, **params):
@@ -567,12 +609,17 @@ class Collector:
         self.stats[f"파일:{status}"] += 1
         return status
 
+    def guides(self) -> None:
+        from hff import guide
+        guide.collect(self, KINDS)
+
     def run(self) -> None:
         """단계마다 따로: 한 단계가 실패해도 다음 단계는 해 본다 (인증 실패만 바로 멈춤)."""
         laws = {}
         for name, step in (("법령", lambda: laws.update(self.laws())),
                            ("위임", lambda: self.admrules(self.delegated(laws)) if laws else self.admrules({})),
                            ("해석", self.interps),
+                           ("안내서", self.guides),
                            ("파일", self.files)):
             try:
                 step()
@@ -717,6 +764,8 @@ class Runner:
             " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
+        row = con.execute("SELECT v FROM meta WHERE k='guide_debug'").fetchone()
+        out["guide_debug"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='probe'").fetchone()
         out["probe"] = json.loads(row[0]) if row else None
         con.close()
