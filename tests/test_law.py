@@ -338,3 +338,18 @@ def test_one_unsavable_file_does_not_stop_the_stage(tmp_path, monkeypatch):
     c = law.Collector(con, FakeApi(routes()))
     c.files()
     assert c.stats["파일:error"] == 2 and c.step_errors == []
+
+
+def test_failure_of_old_code_does_not_block_fixed_code(tmp_path, monkeypatch):
+    class Denied(FakeApi):
+        def get(self, service, **params):
+            raise law.AuthError("사용자 정보 검증에 실패하였습니다.")
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=Denied({})).run_once()  # 옛 코드로 실패
+    monkeypatch.setattr(law, "REV", "고친판")
+    r = law.Runner(p, "x", api=FakeApi(routes()))
+    con = law.connect(p)  # 고친 코드로 시작했다가 서버 재시작으로 끊김
+    con.execute("INSERT INTO runs (started) VALUES (?)", (__import__("time").time(),))
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('tried_rev', '고친판')")
+    con.commit()
+    assert r.due()  # 옛 코드의 실패 때문에 기다리지 않는다

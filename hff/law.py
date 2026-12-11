@@ -647,8 +647,10 @@ class Runner:
         rev = con.execute("SELECT v FROM meta WHERE k='rev'").fetchone()
         ok = con.execute("SELECT MAX(finished) FROM runs WHERE ok=1").fetchone()[0] or 0
         failed = con.execute("SELECT MAX(finished) FROM runs WHERE ok=0").fetchone()[0] or 0
+        failed_rev = con.execute("SELECT v FROM meta WHERE k='failed_rev'").fetchone()
         con.close()
-        if time.time() - failed < self.FAIL_WAIT:
+        # 기다리기는 '지금 코드로' 실패했을 때만 (고치기 전 코드의 실패 때문에 고친 코드가 기다리던 실수, 2026-12)
+        if failed_rev and failed_rev[0] == REV and time.time() - failed < self.FAIL_WAIT:
             return False
         return (rev is None or rev[0] != REV) or time.time() - ok > self.EVERY
 
@@ -676,8 +678,7 @@ class Runner:
         stats = {"calls": api.calls, **c.stats, "errors": c.errors}
         con.execute("UPDATE runs SET finished=?, ok=?, error=?, stats=? WHERE id=?",
                     (time.time(), int(ok), err[:1000], json.dumps(stats, ensure_ascii=False), rid))
-        if ok:
-            con.execute("INSERT OR REPLACE INTO meta VALUES ('rev', ?)", (REV,))
+        con.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", ("rev" if ok else "failed_rev", REV))
         con.execute("INSERT OR REPLACE INTO meta VALUES ('shapes', ?)",
                     (api.scrub(json.dumps({k: shape(v) for k, v in api.samples.items()}, ensure_ascii=False)),))
         con.commit()
