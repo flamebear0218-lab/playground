@@ -28,7 +28,8 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "6"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "8"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+REV = "8"
+AI_EVAL_REV = "1"     # 법령 AI 답 점검(정답지 20문항, 약 30~50원): 이 판이 바뀔 때만 서버에서 한 번 돈다             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
 MAX_FILE = 150_000_000  # 파일 하나 150MB까지 (고시 전문 압축은 50MB가 넘기도 한다)
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례",
@@ -646,6 +647,7 @@ class Runner:
         from hff import lawindex
         self.index = lawindex.LawIndex(self.path, self.path.parent / "law_index.sqlite")
         self.eval_path = pathlib.Path(__file__).resolve().parent.parent / "data" / "law_eval.json"
+        self.ai_client = None  # 서버가 넣어 준다 (AI 열쇠는 서버 .env 에만 있다)
 
     def start(self) -> None:
         if self.oc:
@@ -658,12 +660,47 @@ class Runner:
         except Exception:  # noqa: BLE001
             pass
         while True:
-            for job in (self.probe_once, self.index_once, self._run_if_due, self.index_once):
+            for job in (self.probe_once, self.index_once, self.ai_eval_once, self._run_if_due, self.index_once):
                 try:
                     job()
                 except Exception:  # noqa: BLE001 (기록은 각 일이 남긴다)
                     pass
             time.sleep(600)
+
+    def ai_eval_once(self) -> None:
+        """정답지로 법령 AI 답 점검 (유료: 판이 바뀔 때 한 번만). 근거로 기대한 법령·조문을 댔는지 센다."""
+        if self.ai_client is None or not self.index.path.exists() or not self.eval_path.exists():
+            return
+        con = connect(self.path)
+        row = con.execute("SELECT v FROM meta WHERE k='ai_eval_rev'").fetchone()
+        con.close()
+        if row and row[0] == AI_EVAL_REV:
+            return
+        client = self.ai_client()
+        if client is None:
+            return
+        from hff import ai, lawai
+        self.phase = "AI 답 점검"
+        qs = json.loads(self.eval_path.read_text("utf-8"))["questions"]
+        rows, tokens, limit = [], [0, 0], ai.DailyLimit(0)
+        for item in qs:
+            terms, hits = self.index.search(item["q"], limit=lawai.MAX_EVIDENCE)
+            a = lawai.ask(client, item["q"], hits, terms, limit)
+            used = [f"{u['title']} {u['label']}" for u in a["used"]]
+            tokens = [tokens[0] + a["tokens"][0], tokens[1] + a["tokens"][1]]
+            rows.append({"q": item["q"], "status": a["status"], "error": a.get("error", ""),
+                         "cite_ok": any(any(e in n for e in item["expect"]) for n in used),
+                         "answer": a["text"][:700], "used": used[:4]})
+        result = {"at": _t(time.time()), "rev": AI_EVAL_REV,
+                  "score": f"{sum(r['cite_ok'] for r in rows)}/{len(rows)}",
+                  "answered": sum(r["status"] == "answer" for r in rows), "tokens": tokens,
+                  "won": round(ai.cost_won(ai.MODEL, tuple(tokens)), 1), "rows": rows}
+        con = connect(self.path)
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval', ?)", (json.dumps(result, ensure_ascii=False),))
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval_rev', ?)", (AI_EVAL_REV,))
+        con.commit()
+        con.close()
+        self.phase = ""
 
     def _run_if_due(self) -> None:
         if self.due():
@@ -788,6 +825,8 @@ class Runner:
             " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
+        row = con.execute("SELECT v FROM meta WHERE k='ai_eval'").fetchone()
+        out["ai_eval"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='index'").fetchone()
         out["index"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='guide_debug'").fetchone()

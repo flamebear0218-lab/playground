@@ -136,6 +136,7 @@ def create_app(settings: Settings | None = None, ctx: Ctx | None = None) -> Fast
     settings = settings or (ctx.settings if ctx else Settings.from_env())
     app = FastAPI(title="FromSON", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.ctx = ctx or Ctx(settings)
+    app.state.ctx.law.ai_client = app.state.ctx.ai_client  # 법령 AI 답 점검용 (판이 바뀔 때 한 번)
     if ctx is None:
         app.state.ctx.law.start()  # 뒤에서 하루 한 번 법령 자료 모으기 (시험에서는 켜지 않음)
     secret = settings.session_secret or secrets.token_urlsafe(32)  # 없으면 켤 때마다 새로 (재시작하면 다시 로그인)

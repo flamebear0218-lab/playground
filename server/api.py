@@ -328,7 +328,7 @@ def ask_ai(body: AskBody, request: Request, user: User = Depends(current_user)):
 
 
 # ---------- 법령 질의 ----------
-LAW_AI = False  # 법령 AI 답변 켜기 (질문마다 Haiku 1~2원). 사용자 허락 뒤 True (2026-12)
+LAW_AI = True  # 법령 AI 답변 (질문마다 Haiku 1~2원). 2026-12 사용자 허락으로 켬
 
 def _law_hit(h: dict) -> dict:
     from hff.lawai import _date

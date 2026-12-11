@@ -293,8 +293,30 @@ def test_law_search_needs_login(data, tmp_path):
     assert c.get("/api/law/search", params={"q": "정의"}).status_code == 401
 
 
-def test_law_ai_off_until_user_allows(data, tmp_path):
+def test_law_ai_switch_off_means_no_ai(data, tmp_path, monkeypatch):
+    from server import api as api_mod
+    monkeypatch.setattr(api_mod, "LAW_AI", False)
     ai = FakeAI()
     c = make_client(data, ai=ai, law_runner=_law_runner(tmp_path))
     assert c.post("/api/law/ask", json={"q": "정의"}).status_code == 503 and ai.calls == 0
     assert c.get("/api/meta").json()["law_ai_on"] is False
+
+
+def test_law_ai_eval_runs_once_per_rev(tmp_path, monkeypatch):
+    import json as _json
+    from hff import law
+    r = _law_runner(tmp_path)
+    r.eval_path = tmp_path / "eval.json"
+    r.eval_path.write_text(_json.dumps({"questions": [{"q": "건강기능식품 정의", "expect": ["정의"]},
+                                                       {"q": "우주선 발사", "expect": ["우주"]}]}, ensure_ascii=False))
+    ai = FakeAI()
+    r.ai_client = lambda: ai
+    r.ai_eval_once()
+    ev = r.status()["ai_eval"]
+    assert ai.calls == 1  # 근거가 없는 질문은 AI를 부르지 않는다
+    assert ev["score"] == "1/2" and ev["rows"][1]["status"] == "not_found" and ev["won"] > 0
+    r.ai_eval_once()
+    assert ai.calls == 1  # 같은 판이면 다시 돈을 쓰지 않는다
+    monkeypatch.setattr(law, "AI_EVAL_REV", "2")
+    r.ai_eval_once()
+    assert ai.calls == 2
