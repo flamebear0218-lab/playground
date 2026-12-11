@@ -13,10 +13,20 @@ import time
 import urllib.parse
 import urllib.robotparser
 
-PROBE_REV = "1"
+PROBE_REV = "2"
 START = ["https://www.mfds.go.kr/index.do", "https://www.foodsafetykorea.go.kr/main.do"]
 BOARD = re.compile(r"/brd/m_\d+/list\.do|/portal/board/board\.do|/portal/.+?/.+?\.do|/wpge/m_\d+/")
 MAX_PAGES = 60
+# 2차 정찰: 이 쪽들은 링크 전부와 화면 글 앞부분을 기록한다 (목록의 칸·탭·첨부 모양을 보려고)
+DETAIL = [
+    "https://www.mfds.go.kr/brd/m_1059/list.do",
+    "https://www.mfds.go.kr/brd/m_1060/list.do",
+    "https://www.mfds.go.kr/brd/m_1059/view.do?seq=15322",
+    "https://www.mfds.go.kr/brd/m_218/list.do",
+    "https://www.mfds.go.kr/brd/m_512/list.do",
+    "https://www.foodsafetykorea.go.kr/portal/board/board.do?menu_grp=MENU_NEW04&menu_no=4108",
+    "https://www.foodsafetykorea.go.kr/portal/board/board.do?menu_grp=MENU_NEW01&menu_no=2660",
+]
 UA = "FromSON guide collector"
 
 _A = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.S | re.I)
@@ -55,7 +65,7 @@ def probe(http, pause: float = 1.5) -> list[dict]:
             robots[host] = rp
         return robots[host].can_fetch(UA, url)
 
-    seen, queue, out = set(), list(START), []
+    seen, queue, out = set(), list(DETAIL or START), []  # 2차 정찰 목록이 있으면 그것만
     while queue and len(out) < MAX_PAGES:
         url = queue.pop(0)
         if url in seen:
@@ -74,7 +84,13 @@ def probe(http, pause: float = 1.5) -> list[dict]:
             found = links(page, str(r.url))
             host = urllib.parse.urlsplit(url).netloc
             same = [(u, t) for u, t in found if urllib.parse.urlsplit(u).netloc == host]
-            if url in START:  # 첫 화면: 게시판처럼 보이는 링크를 모두 적고 열어 본다
+            if url in DETAIL:
+                body = page[max(page.find("<body"), 0):]
+                body = re.sub(r"<(script|style)\b.*?</\1>", " ", body, flags=re.S | re.I)
+                rec["text"] = " ".join(html.unescape(_TAG.sub(" ", body)).split())[:4000]
+                rec["links"] = [f"{t} | {u}" for u, t in dict(found).items()][:200]
+                rec["forms"] = re.findall(r"<(?:form|input|select)\b[^>]*>", page, re.I)[:30]
+            elif url in START:  # 첫 화면: 게시판처럼 보이는 링크를 모두 적고 열어 본다
                 boards = [(u, t) for u, t in same if BOARD.search(u)]
                 rec["boards"] = [f"{t} | {u}" for u, t in dict((u, t) for u, t in boards).items()][:150]
                 queue += [u for u, _ in boards if u not in seen]
