@@ -13,17 +13,17 @@ import time
 import urllib.parse
 import urllib.robotparser
 
-PROBE_REV = "2"
+PROBE_REV = "3"
 START = ["https://www.mfds.go.kr/index.do", "https://www.foodsafetykorea.go.kr/main.do"]
 BOARD = re.compile(r"/brd/m_\d+/list\.do|/portal/board/board\.do|/portal/.+?/.+?\.do|/wpge/m_\d+/")
 MAX_PAGES = 60
 # 2차 정찰: 이 쪽들은 링크 전부와 화면 글 앞부분을 기록한다 (목록의 칸·탭·첨부 모양을 보려고)
+# 3차: 원본 화면에서 이 말들이 처음 나오는 곳 앞뒤를 그대로 적는다 (목록 칸·첨부·목록을 불러오는 주소 찾기)
+SNIP = ["view.do?seq", "down.do", "boardList", "ajax", "url:", "url :", "<tbody", "<th", "itm_seq_1", ".do'", '.do"']
 DETAIL = [
     "https://www.mfds.go.kr/brd/m_1059/list.do",
     "https://www.mfds.go.kr/brd/m_1060/list.do",
     "https://www.mfds.go.kr/brd/m_1059/view.do?seq=15322",
-    "https://www.mfds.go.kr/brd/m_218/list.do",
-    "https://www.mfds.go.kr/brd/m_512/list.do",
     "https://www.foodsafetykorea.go.kr/portal/board/board.do?menu_grp=MENU_NEW04&menu_no=4108",
     "https://www.foodsafetykorea.go.kr/portal/board/board.do?menu_grp=MENU_NEW01&menu_no=2660",
 ]
@@ -90,6 +90,14 @@ def probe(http, pause: float = 1.5) -> list[dict]:
                 rec["text"] = " ".join(html.unescape(_TAG.sub(" ", body)).split())[:4000]
                 rec["links"] = [f"{t} | {u}" for u, t in dict(found).items()][:200]
                 rec["forms"] = re.findall(r"<(?:form|input|select)\b[^>]*>", page, re.I)[:30]
+                main = page[max(page.find("<body"), 0):]
+                main = main[max(main.find("contents"), 0):]  # 메뉴를 건너뛰고 본문부터
+                rec["snips"] = {}
+                for w in SNIP:
+                    i = main.find(w)
+                    if i >= 0:
+                        rec["snips"][w] = main[max(0, i - 600):i + 1400]
+                rec["scripts"] = re.findall(r"<script[^>]+src=[\"']([^\"']+)", page, re.I)[:20]
             elif url in START:  # 첫 화면: 게시판처럼 보이는 링크를 모두 적고 열어 본다
                 boards = [(u, t) for u, t in same if BOARD.search(u)]
                 rec["boards"] = [f"{t} | {u}" for u, t in dict((u, t) for u, t in boards).items()][:150]
