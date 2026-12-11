@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# FromSon 서버 처음 설치 (AWS Lightsail · Ubuntu 24.04). 서버를 새로 만들었을 때 한 번만 실행한다.
+# FromSON 서버 처음 설치 (AWS EC2 · Ubuntu 24.04, Arm/x86 모두). 서버를 새로 만들었을 때 한 번만 실행한다.
 #
-# 사용법 (Lightsail 브라우저 SSH 창에 붙여 넣기):
+# 사용법 (EC2 → 연결 → EC2 Instance Connect 브라우저 창에 붙여 넣기):
 #   curl -fsSL https://raw.githubusercontent.com/flamebear0218-lab/playground/<브랜치>/deploy/setup-server.sh -o setup.sh
 #   bash setup.sh <브랜치>
 #

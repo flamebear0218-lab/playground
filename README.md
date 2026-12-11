@@ -46,7 +46,7 @@ cd web && npm test         # 화면 계산 정답지
 
 `.env.example`을 복사해 `.env`로 만들고 값을 채운다. `.env`는 git에 올라가지 않는다.
 
-## 서버 배포 (AWS Lightsail 서울 · fromson.co.kr)
+## 서버 배포 (AWS EC2 서울 · t4g.small · fromson.co.kr)
 
 | 파일 | 역할 |
 |---|---|
