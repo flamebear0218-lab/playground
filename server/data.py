@@ -219,6 +219,20 @@ class AiCache:
         d["tokens"] = tuple(d.get("tokens", (0, 0)))
         return ai.Answer(**d)
 
+    def get_raw(self, key):
+        """저장해 둔 그대로(dict) 꺼내기 (법령 AI 답 등)."""
+        with self.lock:
+            row = self.con.execute("SELECT at, v FROM ai WHERE k = ?", (self._key(key),)).fetchone()
+        if row is None or time.time() - row[0] > self.TTL:
+            return None
+        return json.loads(row[1])
+
+    def put_raw(self, key, value: dict) -> None:
+        v = json.dumps(value, ensure_ascii=False)
+        with self.lock:
+            self.con.execute("INSERT OR REPLACE INTO ai (k, at, v) VALUES (?, ?, ?)", (self._key(key), time.time(), v))
+            self.con.commit()
+
     def put(self, key, ans) -> None:
         import dataclasses
         v = json.dumps(dataclasses.asdict(ans), ensure_ascii=False)

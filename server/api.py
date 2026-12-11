@@ -39,6 +39,7 @@ def _go(table: str, field: str, value: str) -> dict:
 def meta(request: Request, user: User = Depends(current_user)):
     ctx = _ctx(request)
     return {**views.meta(), "vocab": ctx.vocab_versions(), "ai_on": ctx.ai_client() is not None,
+            "law_ai_on": LAW_AI and ctx.ai_client() is not None,
             "food": ctx.food_status(), "role": user.role, "email": user.email}
 
 
@@ -323,6 +324,58 @@ def ask_ai(body: AskBody, request: Request, user: User = Depends(current_user)):
     if user.role == "admin" and ans.tokens != (0, 0):
         out["cost"] = {"model": ans.model, "won": round(ai.cost_won(ans.model, ans.tokens), 1),
                        "input": ans.tokens[0], "output": ans.tokens[1]}
+    return out
+
+
+# ---------- 법령 질의 ----------
+LAW_AI = False  # 법령 AI 답변 켜기 (질문마다 Haiku 1~2원). 사용자 허락 뒤 True (2026-12)
+
+def _law_hit(h: dict) -> dict:
+    from hff.lawai import _date
+    from hff.lawindex import KIND_NAME
+    return {"kind": KIND_NAME.get(h["kind"], h["kind"]), "title": h["title"], "label": h["label"],
+            "date": _date(h.get("date", "")), "url": h.get("url", ""), "text": _short(h["text"], 400)}
+
+
+@router.get("/law/search")
+def law_search(request: Request, q: str = "", user: User = Depends(current_user)):
+    """법령 검색 (AI 없이, 0원)."""
+    q = q.strip()[:300]
+    if not q:
+        raise HTTPException(400, "질문을 넣어 주세요.")
+    terms, hits = _ctx(request).law.index.search(q, limit=20)
+    return {"terms": terms, "hits": [_law_hit(h) for h in hits], "ready": _ctx(request).law.index.path.exists()}
+
+
+@router.post("/law/ask")
+def law_ask(body: AskBody, request: Request, user: User = Depends(current_user)):
+    from hff import lawai
+    ctx = _ctx(request)
+    client = ctx.ai_client()
+    if not LAW_AI:
+        raise HTTPException(503, "법령 AI 답변은 준비 중이에요. 아래 검색 결과를 봐 주세요.")
+    if client is None:
+        raise HTTPException(503, "AI가 아직 설정되지 않았어요.")
+    q = body.q.strip()[:300]
+    if not q:
+        raise HTTPException(400, "질문을 넣어 주세요.")
+    model = ctx.detail_model() if body.detail else ai.MODEL
+    limiter = ctx.detail_limiter if body.detail else ctx.limiter
+    key = ("law", ctx.law.index.version(), vocab.normalize(q), model)
+    ans = ctx.ai_cache.get_raw(key)  # 7일 동안 저장해 둔 답 (색인이 바뀌면 열쇠가 달라져 새로 답함)
+    cached = ans is not None
+    if not cached:
+        terms, hits = ctx.law.index.search(q, limit=lawai.MAX_EVIDENCE)
+        ans = lawai.ask(client, q, hits, terms, limiter, detail=body.detail, model=model)
+        if ans["status"] in ("answer", "not_in_data", "unclear", "not_found"):
+            ctx.ai_cache.put_raw(key, ans)
+    out = {"status": ans["status"], "text": ans["text"], "note": ai.STATUSES.get(ans["status"], ""),
+           "used": ans["used"], "terms": ans["terms"], "cached": cached, "left": limiter.left(), "detail": body.detail,
+           "detail_name": "Opus" if "opus" in ctx.detail_model() else "Sonnet"}
+    tokens = tuple(ans.get("tokens") or (0, 0))
+    if user.role == "admin" and tokens != (0, 0):
+        out["cost"] = {"model": ans["model"], "won": round(ai.cost_won(ans["model"], tokens), 1),
+                       "input": tokens[0], "output": tokens[1]}
     return out
 
 

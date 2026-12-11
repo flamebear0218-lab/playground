@@ -135,8 +135,14 @@ _STOP = {
     "있어", "있나", "되나요", "되나", "돼", "가능", "가능한가요", "경우", "때", "것", "거", "수", "좀", "그", "이", "저",
     "해야", "하나요", "하나", "합니까", "됩니까", "인가요", "인지", "관련", "대해", "대한", "등", "및", "또는", "어디",
     "해당", "필요", "필요한가요", "하는", "한", "할", "된", "되는", "모든", "다른", "같은", "누가", "어느", "궁금",
-    "궁금합니다", "싶어요", "싶습니다", "하고", "요", "꼭", "뭐야", "뭔지", "뭐예요", "무엇인지", "어떻게", "되는지",
+    "궁금합니다", "싶어요", "싶습니다", "하고", "요", "꼭", "나와", "나와있나요", "있다", "있는", "받으", "받아야",
+    "필요한", "해도", "되요", "돼요", "할까요", "건가요", "뭘", "무슨", "뭐야", "뭔지", "뭐예요", "무엇인지", "어떻게", "되는지",
 }
+
+
+def is_food(title: str) -> bool:
+    from hff.guide import is_food as _f
+    return _f(title)
 
 
 def query_terms(question: str, limit: int = 8) -> list[str]:
@@ -178,13 +184,18 @@ def search(con: sqlite3.Connection, question: str, limit: int = 12) -> tuple[lis
         hay = f"{d['title']} {d['label']} {d['text']}"
         hits = sum(1 for t in terms if t in hay)  # 맞은 낱말 수 (많이 맞을수록 크게 앞으로)
         d["hits"] = hits
-        d["rank"] = d["score"] * KIND_WEIGHT.get(d["kind"], 0.9) * (1 + hits) ** 1.5
+        w = KIND_WEIGHT.get(d["kind"], 0.9)
+        if d["kind"] == "admrul" and not is_food(d["title"]):  # 식약처 고시 중 의약품·화장품 것은 뒤로
+            w *= 0.5
+        d["rank"] = d["score"] * w * (1 + hits) ** 1.5
         scored.append(d)
     scored.sort(key=lambda d: d["rank"])  # bm25는 음수: 작을수록 좋음
-    out, per = [], {}
+    out, per, seen = [], {}, set()
     for d in scored:
-        if per.get(d["key"], 0) >= PER_DOC:
+        same = (d["title"], d["label"].split(" (")[0], d["text"][:300])  # 같은 고시가 두 길로 들어온 것: 하나만
+        if per.get(d["key"], 0) >= PER_DOC or same in seen:
             continue
+        seen.add(same)
         per[d["key"]] = per.get(d["key"], 0) + 1
         out.append(d)
         if len(out) >= limit:

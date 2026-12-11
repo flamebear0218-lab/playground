@@ -65,13 +65,13 @@ def data(tmp_path_factory):
     return hff, fd, d
 
 
-def make_client(data, ai=None, ai_cache_path=None, **settings) -> TestClient:
+def make_client(data, ai=None, ai_cache_path=None, law_runner=None, **settings) -> TestClient:
     hff, fd, d = data
     s = Settings(**settings)
     n = len(list(d.iterdir()))
     store = LocalStore(d / f"store_{n}")
     cache = AiCache(ai_cache_path or d / f"ai_{n}.sqlite")  # 시험마다 새 AI 답 보관함
-    ctx = Ctx(s, hff_data=hff, food_data=fd, store=store, ai_client=ai, ai_cache=cache)
+    ctx = Ctx(s, hff_data=hff, food_data=fd, store=store, ai_client=ai, ai_cache=cache, law_runner=law_runner)
     return TestClient(create_app(ctx=ctx))
 
 
@@ -252,3 +252,49 @@ def test_ai_cache_expires_and_skips_errors(tmp_path):
     assert c.get(("v2", "f", "q", "m")) is None                       # 데이터 판이 바뀌면 옛 답은 안 쓴다
     c.TTL = -1
     assert c.get(("v", "f", "q", "m")) is None                        # 7일이 지나면 안 쓴다
+
+
+def _law_runner(tmp_path):
+    from test_lawindex import _built
+    from hff import law
+    idx = _built(tmp_path)
+    r = law.Runner(idx.law_db, "")
+    r.index = idx
+    return r
+
+
+def test_law_search_is_free_and_ask_cites_only_given_sources(data, tmp_path, monkeypatch):
+    from server import api as api_mod
+    monkeypatch.setattr(api_mod, "LAW_AI", True)
+    ai = FakeAI()
+    c = make_client(data, ai=ai, law_runner=_law_runner(tmp_path))
+    r = c.get("/api/law/search", params={"q": "건강기능식품의 정의가 뭐야"}).json()
+    assert r["terms"] == ["건강기능식품", "정의"] and r["hits"] and ai.calls == 0  # 검색은 AI 없이
+    assert {"kind", "title", "label", "date", "url", "text"} <= set(r["hits"][0])
+    a = c.post("/api/law/ask", json={"q": "건강기능식품의 정의가 뭐야"}).json()
+    assert a["status"] == "answer" and a["text"] == "시험 답" and ai.calls == 1
+    assert [u["title"] for u in a["used"]] and all("text" not in u for u in a["used"])  # 'L99' 같은 없는 번호는 버림
+    assert len(a["used"]) == 1
+    again = c.post("/api/law/ask", json={"q": "건강기능식품의 정의가 뭐야"}).json()
+    assert again["cached"] and ai.calls == 1  # 같은 질문은 저장된 답 (0원)
+
+
+def test_law_ask_without_sources_does_not_call_ai(data, tmp_path, monkeypatch):
+    from server import api as api_mod
+    monkeypatch.setattr(api_mod, "LAW_AI", True)
+    ai = FakeAI()
+    c = make_client(data, ai=ai, law_runner=_law_runner(tmp_path))
+    a = c.post("/api/law/ask", json={"q": "우주선 발사 절차"}).json()
+    assert a["status"] == "not_found" and ai.calls == 0
+
+
+def test_law_search_needs_login(data, tmp_path):
+    c = make_client(data, law_runner=_law_runner(tmp_path), google_client_id="x", google_client_secret="y")
+    assert c.get("/api/law/search", params={"q": "정의"}).status_code == 401
+
+
+def test_law_ai_off_until_user_allows(data, tmp_path):
+    ai = FakeAI()
+    c = make_client(data, ai=ai, law_runner=_law_runner(tmp_path))
+    assert c.post("/api/law/ask", json={"q": "정의"}).status_code == 503 and ai.calls == 0
+    assert c.get("/api/meta").json()["law_ai_on"] is False

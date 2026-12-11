@@ -23,6 +23,7 @@ export type Meta = {
   compare_max: number;
   vocab: Record<string, string>;
   ai_on: boolean;
+  law_ai_on: boolean;
   food: FoodStatus;
   role: string;
   email: string;
@@ -93,6 +94,10 @@ export type AiAnswer = {
   detail_name: string;
   cost?: { model: string; won: number; input: number; output: number };
 };
+
+export type LawSource = { kind: string; title: string; label: string; date: string; url: string; text?: string };
+export type LawSearch = { terms: string[]; hits: LawSource[]; ready: boolean };
+export type LawAnswer = Omit<AiAnswer, "used"> & { used: LawSource[] };
 
 export type Stats = {
   kpis: { n: number | null; label: string }[];
@@ -174,7 +179,9 @@ export const api = {
   exportUrl: (table: string, conds: { f: string; q: string }[]) => `/api/export/${table}?${condQuery(conds)}`,
   detail: (table: string, id: number) => call<Detail>(`/api/detail/${table}/${id}`),
   home: (q: string) => call<HomeResult>(`/api/home?q=${encodeURIComponent(q)}`),
-  ai: (q: string, detail: boolean) => askOnce(q, detail),
+  ai: (q: string, detail: boolean) => askOnce<AiAnswer>(q, detail, "/api/ai"),
+  lawSearch: (q: string) => call<LawSearch>(`/api/law/search?q=${encodeURIComponent(q)}`),
+  lawAsk: (q: string, detail: boolean) => askOnce<LawAnswer>(q, detail, "/api/law/ask"),
   logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   requestAccess: () => call<{ ok: boolean }>("/api/access-request", { method: "POST" }),
   adminState: () => call<{ is_admin: boolean; unlocked: boolean; has_password: boolean }>("/api/admin/state"),
@@ -187,12 +194,12 @@ export const api = {
 };
 
 /** 같은 AI 질문이 아직 진행 중이면 새로 묻지 않고 그 답을 같이 기다린다 (두 번 눌러도 비용은 한 번). */
-const inflight = new Map<string, Promise<AiAnswer>>();
-function askOnce(q: string, detail: boolean): Promise<AiAnswer> {
-  const key = `${detail ? 1 : 0}:${q}`;
-  let p = inflight.get(key);
+const inflight = new Map<string, Promise<unknown>>();
+function askOnce<T>(q: string, detail: boolean, url: string): Promise<T> {
+  const key = `${url}:${detail ? 1 : 0}:${q}`;
+  let p = inflight.get(key) as Promise<T> | undefined;
   if (!p) {
-    p = call<AiAnswer>("/api/ai", json("POST", { q, detail })).finally(() => inflight.delete(key));
+    p = call<T>(url, json("POST", { q, detail })).finally(() => inflight.delete(key));
     inflight.set(key, p);
   }
   return p;

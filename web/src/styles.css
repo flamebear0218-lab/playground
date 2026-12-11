@@ -226,3 +226,9 @@ table.cmp td.k { background: #fafafa; font-weight: 600; }
 }
 .login img { height: 64px; }
 .login p { color: #4b5563; }
+
+/* 법령 질의 */
+.law-hit { border-top: 1px solid #eee; padding: 0.5rem 0; }
+.law-hit .snippet { margin: 0.25rem 0 0; font-size: 0.9rem; color: #444; white-space: pre-line; }
+.btn.link { background: none; border: none; color: var(--accent); text-decoration: underline; padding: 0 0.3rem; }
+.page.law input.grow { flex: 1; padding: 0.5rem 0.7rem; font-size: 1rem; border: 1px solid #ccc; border-radius: var(--radius); }

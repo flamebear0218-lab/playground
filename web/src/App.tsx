@@ -6,6 +6,7 @@ import { MeContext, MetaContext, Spinner, useMe, useMeta } from "./components/ui
 import { Home } from "./pages/Home";
 import { SearchPage } from "./pages/SearchPage";
 import { AdminUsers } from "./pages/AdminUsers";
+import { LawPage } from "./pages/LawPage";
 import { DeniedScreen, GroupPage, LoginScreen } from "./pages/Other";
 
 /** 관리자가 고른 색·크기(theme.json) → 화면 전체 색 변수 */
@@ -61,6 +62,7 @@ function WithMeta() {
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<Home />} />
+            <Route path="law" element={<LawPage />} />
             {Object.keys(meta.tabs).map((t) => (
               <Route key={t} path={t} element={<SearchPage key={t} table={t} />} />
             ))}
@@ -113,6 +115,9 @@ function Layout() {
           <NavLink to="/" end className="top">
             홈
           </NavLink>
+          <NavLink to="/law" className="top">
+            법령 질의
+          </NavLink>
           {Object.entries(menu).map(([g, items]) => (
             <div key={g} className="side-grp">
               <NavLink to={`/${meta.groups[g]}`} end className="sec">
@@ -150,7 +155,7 @@ function Layout() {
           ☰
         </button>
         <Outlet />
-        <footer className="caption">자료: 식품의약품안전처 식품안전나라 Open API</footer>
+        <footer className="caption">자료: 식품의약품안전처 식품안전나라 Open API · 법제처 국가법령정보 Open API</footer>
       </main>
     </div>
   );
