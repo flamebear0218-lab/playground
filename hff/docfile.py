@@ -47,7 +47,11 @@ def kind_of(data: bytes) -> str:
     return "unknown"
 
 
+_BAD = re.compile("[\ud800-\udfff\x00]")  # 짝 없는 글자 조각(깨진 글자)·NUL: 저장할 수 없어서 지운다 (2026-12 실수)
+
+
 def tidy(text: str) -> str:
+    text = _BAD.sub("", text)
     lines = [" ".join(line.split()) for line in text.replace("\r", "\n").split("\n")]
     out, blank = [], False
     for line in lines:

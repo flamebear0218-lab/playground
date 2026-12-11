@@ -93,3 +93,8 @@ def test_hwpml_old_hangul_xml():
            '</PARALIST></CELL></TABLE></TEXT></P></SECTION></BODY></HWPML>').encode()
     kind, text = docfile.extract(xml)
     assert kind == "hwpml" and text.splitlines() == ["제1조(목적) 이 고시는", "칸"]
+
+
+def test_broken_characters_are_removed():
+    # 실제 한글 파일에서 짝 없는 글자 조각이 나와 저장이 멈췄던 실수 (2026-12)
+    assert docfile.tidy("가\ud800나\x00다") == "가나다"

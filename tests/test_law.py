@@ -324,3 +324,17 @@ def test_annex_read_from_pdf_earlier_gets_one_try_with_hwp(tmp_path):
     c2 = law.Collector(con, FakeApi(routes()))
     c2.files()
     assert not [k for k in c2.api.log if k[0] == "download"]
+
+
+def test_one_unsavable_file_does_not_stop_the_stage(tmp_path, monkeypatch):
+    from hff import docfile
+    p = tmp_path / "law.sqlite"
+    api = FakeApi(routes())
+    law.Runner(p, "x", api=api).run_once()
+    con = law.connect(p)
+    con.execute("DELETE FROM files")
+    con.commit()
+    monkeypatch.setattr(docfile, "extract", lambda data: ("hwp", "깨진\ud800글자"))  # 저장 못 하는 글자
+    c = law.Collector(con, FakeApi(routes()))
+    c.files()
+    assert c.stats["파일:error"] == 2 and c.step_errors == []

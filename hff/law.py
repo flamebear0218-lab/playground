@@ -28,8 +28,8 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "6"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "5"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
-MAX_FILE = 40_000_000  # 파일 하나 40MB까지
+REV = "6"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+MAX_FILE = 150_000_000  # 파일 하나 150MB까지 (고시 전문 압축은 50MB가 넘기도 한다)
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
 
@@ -556,8 +556,13 @@ class Collector:
             kind, status, note = docfile.kind_of(data), "skip", str(e)
         except Exception as e:  # noqa: BLE001 (파일 하나가 안 돼도 나머지는 계속)
             note = self.api.scrub(f"{type(e).__name__}: {e}")[:300]
-        self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
-                         (link, kind, status, size, text, note, docfile.VERSION, time.time()))
+        try:
+            self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
+                             (link, kind, status, size, text, note, docfile.VERSION, time.time()))
+        except Exception as e:  # noqa: BLE001 (저장 못 하는 글자 등: 이 파일만 실패로 적고 다음으로)
+            status, note = "error", f"저장 실패: {type(e).__name__}"
+            self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
+                             (link, kind, status, size, "", note, docfile.VERSION, time.time()))
         self.con.commit()
         self.stats[f"파일:{status}"] += 1
         return status
