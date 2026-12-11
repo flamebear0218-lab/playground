@@ -461,6 +461,8 @@ def reparse(con) -> int:
         con.executemany("INSERT INTO units (key, seq, part, label, text, link) VALUES (?,?,?,?,?,?)",
                         [(key, i, *u) for i, u in enumerate(units)])
         con.execute("UPDATE docs SET parser=? WHERE key=?", (PARSER, key))
+    if rows:  # 색인이 다시 만들어지게 표시
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('parser_done', ?)", (f"{PARSER}:{time.time()}",))
     con.commit()
     return len(rows)
 
@@ -641,6 +643,9 @@ class Runner:
         self.api_factory = (lambda: api) if api else (lambda: Api(oc))
         self.running, self.phase, self.done, self.total = False, "", 0, 0
         self.lock = threading.Lock()
+        from hff import lawindex
+        self.index = lawindex.LawIndex(self.path, self.path.parent / "law_index.sqlite")
+        self.eval_path = pathlib.Path(__file__).resolve().parent.parent / "data" / "law_eval.json"
 
     def start(self) -> None:
         if self.oc:
@@ -653,16 +658,35 @@ class Runner:
         except Exception:  # noqa: BLE001
             pass
         while True:
-            try:
-                self.probe_once()
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                if self.due():
-                    self.run_once()
-            except Exception:  # noqa: BLE001 (기록은 run_once가 남긴다)
-                pass
+            for job in (self.probe_once, self.index_once, self._run_if_due, self.index_once):
+                try:
+                    job()
+                except Exception:  # noqa: BLE001 (기록은 각 일이 남긴다)
+                    pass
             time.sleep(600)
+
+    def _run_if_due(self) -> None:
+        if self.due():
+            self.run_once()
+
+    def index_once(self) -> None:
+        """법령 자료가 바뀌었으면 검색 색인을 다시 만들고, 정답지로 검색을 점검한다 (0원)."""
+        if self.running:
+            return
+        self.phase = "검색 색인 만들기"
+        try:
+            if not self.index.refresh():
+                return
+            from hff import lawindex
+            result = {"index": self.index.info}
+            if self.eval_path.exists():
+                result["eval"] = lawindex.evaluate(self.index, self.eval_path)
+            con = connect(self.path)
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('index', ?)", (json.dumps(result, ensure_ascii=False),))
+            con.commit()
+            con.close()
+        finally:
+            self.phase = ""
 
     def probe_once(self, http=None) -> None:
         """식약처 누리집 정찰 (판이 바뀌었을 때 한 번): 결과는 상태 주소의 probe 칸에."""
@@ -764,6 +788,8 @@ class Runner:
             " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
+        row = con.execute("SELECT v FROM meta WHERE k='index'").fetchone()
+        out["index"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='guide_debug'").fetchone()
         out["guide_debug"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='probe'").fetchone()

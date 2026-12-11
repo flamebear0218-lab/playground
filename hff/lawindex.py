@@ -1,0 +1,253 @@
+"""법령 검색 색인: 모은 법령·고시·해석·안내서(+첨부파일 글자)를 조각으로 나눠 낱말로 빨리 찾게 한다 (AI 없이, 0원).
+
+- 조각: 조문·별표·해석 하나가 한 조각. 긴 글(고시 전문·안내서 파일)은 약 900자씩 나눈다 (앞 조각과 조금 겹치게).
+- 색인: SQLite FTS5. 한국어는 낱말 뒤에 조사가 붙어서('원료를') 질문 낱말에서 조사를 떼고 '원료*'처럼 앞부분으로 찾는다.
+- 순위: 제목·조문 이름에서 맞으면 더 높게(bm25 가중치) + 법령·고시를 해석·안내서보다 조금 앞에. 한 문서에서 최대 3조각.
+- 색인 파일은 따로(law_index.sqlite) 만들고 다 만든 뒤 바꿔 끼운다 → 만드는 동안에도 검색은 옛 색인으로 된다.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import pathlib
+import re
+import sqlite3
+import time
+
+CHUNK = 900
+OVERLAP = 120
+PER_DOC = 3
+# 종류별 순위 가산 (bm25는 작을수록 좋음 → 곱해서 조정)
+KIND_WEIGHT = {"law": 1.0, "admrul": 0.95, "mfds_expc": 0.9, "fsk_qa": 0.9, "expc": 0.85, "guide": 0.9}
+KIND_NAME = {"law": "법령", "admrul": "고시·훈령", "mfds_expc": "식약처 법령해석", "expc": "법제처 해석례",
+             "guide": "식약처 안내서", "fsk_qa": "식품안전나라 유권해석"}
+
+SCHEMA = """
+CREATE TABLE chunks (id INTEGER PRIMARY KEY, key TEXT, kind TEXT, title TEXT, sub TEXT, number TEXT, date TEXT,
+  url TEXT, label TEXT, text TEXT, link TEXT);
+CREATE VIRTUAL TABLE fts USING fts5(title, label, text, content='chunks', content_rowid='id',
+  tokenize='unicode61 remove_diacritics 0');
+CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+def split(text: str, size: int = CHUNK, overlap: int = OVERLAP) -> list[str]:
+    """줄 단위로 모아 size자 안팎으로 나눈다. 한 줄이 너무 길면 그 줄도 자른다."""
+    text = (text or "").strip()
+    if len(text) <= size:
+        return [text] if text else []
+    lines = []
+    for line in text.split("\n"):
+        while len(line) > size:
+            lines.append(line[:size])
+            line = line[size - overlap:]
+        lines.append(line)
+    out, cur = [], ""
+    for line in lines:
+        if cur and len(cur) + len(line) + 1 > size:
+            out.append(cur)
+            cur = cur[-overlap:] if overlap else ""
+            cur = cur[cur.find("\n") + 1:] if "\n" in cur else cur  # 겹치는 부분은 줄 처음부터
+        cur = f"{cur}\n{line}" if cur else line
+    if cur.strip():
+        out.append(cur)
+    return out
+
+
+def _file_texts(law_con) -> dict[str, str]:
+    return {lk: t for lk, t in law_con.execute("SELECT link, text FROM files WHERE status='ok'")}
+
+
+def source_version(law_db: pathlib.Path) -> str:
+    """법령 자료가 바뀌었는지 볼 지문 (문서·파일 수와 마지막 시각)."""
+    con = sqlite3.connect(f"file:{law_db}?mode=ro", uri=True)
+    try:
+        a = con.execute("SELECT COUNT(*), MAX(fetched_at), SUM(current) FROM docs").fetchone()
+        b = con.execute("SELECT COUNT(*), MAX(at) FROM files WHERE status='ok'").fetchone()
+        c = con.execute("SELECT v FROM meta WHERE k='parser_done'").fetchone()
+    except sqlite3.Error:
+        return ""
+    finally:
+        con.close()
+    return hashlib.sha1(repr((a, b, c)).encode()).hexdigest()[:16]
+
+
+def build(law_db: pathlib.Path, index_path: pathlib.Path) -> dict:
+    """색인을 새로 만든다 (임시 파일에 만들고 다 되면 바꿔 끼움)."""
+    t0 = time.time()
+    ver = source_version(law_db)
+    tmp = index_path.with_suffix(".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    law = sqlite3.connect(f"file:{law_db}?mode=ro", uri=True)
+    files = _file_texts(law)
+    out = sqlite3.connect(tmp)
+    out.executescript(SCHEMA)
+    rows = []
+    n_chunks = 0
+    docs = law.execute("SELECT key, kind, title, sub, number, effective, promulgated, url FROM docs WHERE current=1")
+    for key, kind, title, sub, number, eff, prom, url in docs.fetchall():
+        for part, label, text, link in law.execute(
+                "SELECT part, label, text, link FROM units WHERE key=? ORDER BY seq", (key,)):
+            body = text or ""
+            first_link = ""
+            if link:
+                cands = link.split()
+                first_link = cands[-1]
+                got = next((files[c] for c in cands if c in files), "")
+                if not body and got:  # 글 없는 별표·첨부: 파일에서 뽑은 글
+                    body = got
+                elif part == "첨부" and got:
+                    body = got
+            if not body:
+                continue
+            pieces = split(body)
+            for i, piece in enumerate(pieces, 1):
+                lab = label if len(pieces) == 1 else f"{label} ({i}/{len(pieces)})"
+                rows.append((key, kind, title, sub, number, eff or prom, url, lab, piece, first_link))
+                n_chunks += 1
+            if len(rows) >= 5000:
+                out.executemany("INSERT INTO chunks (key, kind, title, sub, number, date, url, label, text, link)"
+                                " VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+                rows = []
+    if rows:
+        out.executemany("INSERT INTO chunks (key, kind, title, sub, number, date, url, label, text, link)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
+    out.execute("INSERT INTO fts(fts) VALUES ('rebuild')")
+    out.execute("INSERT INTO meta VALUES ('version', ?)", (ver,))
+    out.execute("INSERT INTO meta VALUES ('built_at', ?)", (time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 9 * 3600)),))
+    out.commit()
+    out.execute("VACUUM")
+    out.close()
+    law.close()
+    os.replace(tmp, index_path)
+    return {"version": ver, "chunks": n_chunks, "seconds": round(time.time() - t0, 1)}
+
+
+# ---------- 찾기 ----------
+
+_PARTICLES = re.compile(
+    r"(으로서|으로써|으로는|에서는|에게는|이라도|이라면|이라는|라는|하려면|하려고|하는데|하는지|인지요|인가요|입니까|"
+    r"으로|에서|에게|까지|부터|처럼|보다|하고|이랑|이나|이면|하면|해야|하는|해서|인지|인가|에는|에도|으며|"
+    r"은|는|이|가|을|를|에|의|도|와|과|로|만|요|나|면|고|며)$")
+_STOP = {
+    "무엇", "뭐", "뭔가요", "무엇인가요", "어떤", "어떻게", "얼마", "몇", "언제", "왜", "알려", "알려줘", "주세요", "있나요",
+    "있어", "있나", "되나요", "되나", "돼", "가능", "가능한가요", "경우", "때", "것", "거", "수", "좀", "그", "이", "저",
+    "해야", "하나요", "하나", "합니까", "됩니까", "인가요", "인지", "관련", "대해", "대한", "등", "및", "또는", "어디",
+    "해당", "필요", "필요한가요", "하는", "한", "할", "된", "되는", "모든", "다른", "같은", "누가", "어느", "궁금",
+    "궁금합니다", "싶어요", "싶습니다", "하고", "요", "꼭", "뭐야", "뭔지", "뭐예요", "무엇인지", "어떻게", "되는지",
+}
+
+
+def query_terms(question: str, limit: int = 8) -> list[str]:
+    """질문 → 찾을 낱말 (조사·물음말을 떼고, 겹치는 것은 하나만)."""
+    terms: list[str] = []
+    for tok in re.split(r"[\s,?.!？·「」『』()\[\]<>\"'“”‘’/~]+", question or ""):
+        tok = tok.strip()
+        for n in range(2):  # '원료를' → '원료', '표시하려면' → '표시' ('정의가' → '정의'에서 멈춤: '정'까지 떼지 않게)
+            m = _PARTICLES.search(tok)
+            if not m or len(tok) - len(m.group(1)) < 2 or (n == 1 and len(m.group(1)) < 2):
+                break
+            tok = tok[: m.start()]
+        if len(tok) < 2 or tok in _STOP:
+            continue
+        if any(tok == t for t in terms):
+            continue
+        terms.append(tok)
+        if len(terms) >= limit:
+            break
+    return terms
+
+
+def fts_query(terms: list[str]) -> str:
+    return " OR ".join('"' + t.replace('"', "") + '"*' for t in terms)
+
+
+def search(con: sqlite3.Connection, question: str, limit: int = 12) -> tuple[list[str], list[dict]]:
+    """(찾은 낱말, 조각들). 낱말이 많이 맞을수록·제목에서 맞을수록 위로."""
+    terms = query_terms(question)
+    if not terms:
+        return terms, []
+    rows = con.execute(
+        "SELECT c.id, c.key, c.kind, c.title, c.sub, c.number, c.date, c.url, c.label, c.text, c.link,"
+        " bm25(fts, 6.0, 3.0, 1.0) AS score FROM fts JOIN chunks c ON c.id = fts.rowid"
+        " WHERE fts MATCH ? ORDER BY score LIMIT 400", (fts_query(terms),)).fetchall()
+    scored = []
+    for r in rows:
+        d = dict(zip(("id", "key", "kind", "title", "sub", "number", "date", "url", "label", "text", "link", "score"), r))
+        hay = f"{d['title']} {d['label']} {d['text']}"
+        hits = sum(1 for t in terms if t in hay)  # 맞은 낱말 수 (많이 맞을수록 크게 앞으로)
+        d["hits"] = hits
+        d["rank"] = d["score"] * KIND_WEIGHT.get(d["kind"], 0.9) * (1 + hits) ** 1.5
+        scored.append(d)
+    scored.sort(key=lambda d: d["rank"])  # bm25는 음수: 작을수록 좋음
+    out, per = [], {}
+    for d in scored:
+        if per.get(d["key"], 0) >= PER_DOC:
+            continue
+        per[d["key"]] = per.get(d["key"], 0) + 1
+        out.append(d)
+        if len(out) >= limit:
+            break
+    return terms, out
+
+
+class LawIndex:
+    """서버에서 쓰는 색인: 읽기 전용 연결 + 법령 자료가 바뀌면 뒤에서 다시 만든다."""
+
+    def __init__(self, law_db: pathlib.Path, path: pathlib.Path):
+        self.law_db, self.path = pathlib.Path(law_db), pathlib.Path(path)
+        self.info: dict = {}
+        self.building = False
+
+    def version(self) -> str:
+        if not self.path.exists():
+            return ""
+        con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT v FROM meta WHERE k='version'").fetchone()
+            return row[0] if row else ""
+        finally:
+            con.close()
+
+    def refresh(self) -> bool:
+        """법령 자료가 바뀌었으면 다시 만든다. 만들었으면 True."""
+        if self.building or not self.law_db.exists():
+            return False
+        if source_version(self.law_db) == self.version():
+            return False
+        self.building = True
+        try:
+            self.info = build(self.law_db, self.path)
+        finally:
+            self.building = False
+        return True
+
+    def con(self) -> sqlite3.Connection | None:
+        if not self.path.exists():
+            return None
+        return sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+
+    def search(self, question: str, limit: int = 12):
+        con = self.con()
+        if con is None:
+            return query_terms(question), []
+        try:
+            return search(con, question, limit)
+        finally:
+            con.close()
+
+
+def evaluate(index: "LawIndex", eval_path: pathlib.Path, k: int = 5) -> dict:
+    """정답지로 검색 점검 (AI 없이 0원): 위쪽 k개 결과의 제목·조문 이름에 기대한 말이 있으면 맞음."""
+    import json
+    qs = json.loads(pathlib.Path(eval_path).read_text("utf-8"))["questions"]
+    rows, ok = [], 0
+    for item in qs:
+        terms, hits = index.search(item["q"], limit=k)
+        names = [f"{h['title']} {h['label']}" for h in hits]
+        good = any(any(e in n for e in item["expect"]) for n in names)
+        ok += good
+        rows.append({"q": item["q"], "ok": good, "terms": terms,
+                     "top": [f"[{KIND_NAME.get(h['kind'], h['kind'])}] {h['title']} {h['label']}"[:120] for h in hits[:3]]})
+    return {"k": k, "score": f"{ok}/{len(qs)}", "rows": rows}

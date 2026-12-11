@@ -18,7 +18,7 @@ COPY hff/ hff/
 COPY server/ server/
 COPY --from=web /src/web/dist web/dist
 # 데이터는 매주 바뀌므로 맨 뒤에 (앞의 층은 다시 만들지 않고 재사용)
-COPY data/synonyms.json data/hff.sqlite.xz data/food.version data/
+COPY data/synonyms.json data/hff.sqlite.xz data/food.version data/law_eval.json data/
 # 관리자 권한 없이 실행 (안전). /data 는 업데이트해도 남는 보관함
 RUN useradd --system --uid 1000 app && mkdir -p /data && chown app /data
 USER app
