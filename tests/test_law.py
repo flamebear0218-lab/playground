@@ -234,8 +234,12 @@ def test_api_detects_auth_error_and_non_json():
     with pytest.raises(law.LawError):
         law.Api("MYOC", http=Http(Resp("<html>점검 중</html>")), pause=0).get("lawSearch", target="eflaw")
     # 긴 본문 속 '등록되지 않은'은 거절이 아니다 (실제로 고시 수집이 멈췄던 실수, 2026-12)
-    body = json.dumps({"AdmRulService": {"조문내용": "등록되지 않은 시설은 " + "가" * 3000}}, ensure_ascii=False)
-    assert "AdmRulService" in law.Api("MYOC", http=Http(Resp(body)), pause=0).get("lawService", target="admrul")
+    for body in ({"AdmRulService": {"조문내용": "등록되지 않은 시설은 " + "가" * 3000}},
+                 {"CgmExpcService": {"안건명": "수입신고", "회답": "등록되지 않은 해외업소는 미신청 상태로…"}}):  # 짧은 해석도
+        j = law.Api("MYOC", http=Http(Resp(json.dumps(body, ensure_ascii=False))), pause=0).get("lawService", target="x")
+        assert j == body
+    with pytest.raises(law.AuthError):  # JSON으로 온 거절 안내
+        law.Api("MYOC", http=Http(Resp('{"result": "사용자 정보 검증에 실패하였습니다.", "msg": "MYOC"}')), pause=0).get("lawSearch")
     j = law.Api("MYOC", http=Http(Resp('{"LawSearch": {"totalCnt": "0"}}')), pause=0).get("lawSearch", target="eflaw")
     assert j["LawSearch"]["totalCnt"] == "0"
 

@@ -28,12 +28,13 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "5"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "2"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+REV = "3"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
 
 
 AUTH_WORDS = ("검증에 실패", "미신청", "등록되지 않은")
+NOTICE_KEYS = ("result", "msg", "message", "resultmsg", "errmsg", "error")
 
 
 class LawError(Exception):
@@ -328,9 +329,12 @@ class Api:
                 j = json.loads(text)
             except ValueError:
                 j = None
-            # 거절 안내는 짧은 글로 온다. 법령 본문에 '등록되지 않은' 같은 말이 있어도 거절로 착각하지 않게 (2026-12 실수)
-            if (j is None or len(text) < 2000) and any(w in text for w in AUTH_WORDS):
-                raise AuthError(self.scrub(clean(text))[:300])
+            # 거절 안내는 JSON이 아닌 글이거나, result·msg 같은 안내 칸에 온다. 본문(법령·해석)에 '등록되지 않은'
+            # 같은 말이 있어도 거절로 착각하지 않게 안내 칸만 본다 (2026-12 실수 두 번: 고시 본문, 해석 본문)
+            notice = text if j is None else " ".join(
+                str(v) for d in walk(j) for k, v in d.items() if k.lower() in NOTICE_KEYS and isinstance(v, str))
+            if any(w in notice for w in AUTH_WORDS):
+                raise AuthError(self.scrub(clean(notice))[:300])
             if j is None:
                 raise LawError(f"JSON이 아닌 응답 ({r.status_code}): {self.scrub(clean(text))[:300]}")
             self.samples.setdefault(f"{service}:{params.get('target')}", j)
