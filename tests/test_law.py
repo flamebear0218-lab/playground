@@ -19,7 +19,8 @@ LAW_BODY = {"법령": {
     ]},
     "부칙": {"부칙단위": [{"부칙공포일자": "20250101", "부칙공포번호": "123", "부칙내용": [["부칙", "이 법은 공포한 날부터 시행한다."]]}]},
     "별표": {"별표단위": [{"별표번호": "000100", "별표가지번호": "00", "별표구분": "별표", "별표제목": "과태료의 부과기준",
-                        "별표내용": [["1. 일반기준"], ["2. 개별기준"]], "별표서식PDF파일링크": "/LSW/flDownload.do?flSeq=1"}]},
+                        "별표내용": [["1. 일반기준"], ["2. 개별기준"]], "별표서식PDF파일링크": "/LSW/flDownload.do?flSeq=1",
+                        "별표서식파일링크": "/LSW/flDownload.do?flSeq=2"}]},
 }}
 
 ADMRUL_BODY = {"AdmRulService": {
@@ -103,7 +104,7 @@ def test_parse_law_articles_items_addenda_annex():
     assert add[1] == "부칙 <20250101, 제123호>" and "공포한 날부터" in add[2]
     annex = [u for u in units if u[0] == "별표"][0]
     assert annex[1] == "[별표 1] 과태료의 부과기준" and annex[2] == "1. 일반기준\n2. 개별기준"
-    assert annex[3] == "https://www.law.go.kr/LSW/flDownload.do?flSeq=1"
+    assert annex[3] == "https://www.law.go.kr/LSW/flDownload.do?flSeq=2 https://www.law.go.kr/LSW/flDownload.do?flSeq=1"
 
 
 def test_parse_admrul_splits_articles_and_attachments():
@@ -283,3 +284,43 @@ def test_files_stage_extracts_text_once_and_retries_errors(tmp_path):
     law.Runner(p, "x", api=api2).run_once()
     assert [k[1] for k in api2.log if k[0] == "download"] == [gif_link]
     assert law.Runner(p, "x").status()["files"] == {"hwpx:ok": 1, "image:skip": 1}
+
+
+def test_annex_without_text_tries_hwp_first_then_pdf(tmp_path):
+    from test_docfile import hwpx
+    rt = routes()
+    body = json.loads(json.dumps(ADMRUL_BODY))
+    body["AdmRulService"]["별표"]["별표단위"] = [{"별표번호": "2", "별표제목": "그림 별표", "별표내용": "",
+                                                 "별표서식파일링크": "/f?hwp", "별표서식PDF파일링크": "/f?pdf"},
+                                                {"별표번호": "3", "별표제목": "한글 별표", "별표내용": "",
+                                                 "별표서식파일링크": "/f?hwp3", "별표서식PDF파일링크": "/f?pdf3"}]
+    rt[("lawService", "admrul")] = body
+    api = FakeApi(rt)
+    W = "https://www.law.go.kr"
+    api.files = {W + "/f?hwp": b"GIF89a", W + "/f?pdf": hwpx(["PDF 대신"]), W + "/f?hwp3": hwpx(["한글로 읽음"])}
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=api).run_once()
+    got = [k[1][len(W):] for k in api.log if k[0] == "download" and "/f?" in k[1]]
+    assert got == ["/f?hwp", "/f?pdf", "/f?hwp3"]  # 한글이 되면 PDF는 받지 않는다
+    api2 = FakeApi(rt)
+    law.Runner(p, "x", api=api2).run_once()
+    assert not [k for k in api2.log if k[0] == "download" and "/f?" in k[1]]  # 다음 날엔 다시 안 받는다
+
+
+def test_annex_read_from_pdf_earlier_gets_one_try_with_hwp(tmp_path):
+    from test_docfile import hwpx
+    p = tmp_path / "law.sqlite"
+    api = FakeApi(routes())
+    law.Runner(p, "x", api=api).run_once()
+    con = law.connect(p)
+    hwp, pdf = "https://x/hwp", "https://x/pdf"
+    con.execute("INSERT INTO units VALUES ('admrul:A1', 99, '별표', '[별표 9]', '', ?)", (f"{hwp} {pdf}",))
+    con.execute("INSERT INTO files VALUES (?, 'pdf', 'ok', 1, 'PDF 글', '', '1', 0)", (pdf,))
+    con.commit()
+    c = law.Collector(con, FakeApi(routes()))
+    c.api.files = {hwp: hwpx(["한글 글"])}
+    c.files()
+    assert ("download", hwp) in c.api.log and ("download", pdf) not in c.api.log
+    c2 = law.Collector(con, FakeApi(routes()))
+    c2.files()
+    assert not [k for k in c2.api.log if k[0] == "download"]

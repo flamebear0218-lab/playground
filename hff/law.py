@@ -27,8 +27,8 @@ MFDS = "식품의약품안전처"
 MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
-PARSER = "5"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "4"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+PARSER = "6"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
+REV = "5"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
 MAX_FILE = 40_000_000  # 파일 하나 40MB까지
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
@@ -155,10 +155,9 @@ def _annex(u: dict) -> tuple:
     except ValueError:
         pass
     head = f"[{kind} {no}" + (f"의{br}" if br and br != "0" else "") + "]" if no else f"[{kind}]"
-    link = g(u, "별표서식PDF파일링크") or g(u, "별표서식파일링크")
-    if link and link.startswith("/"):
-        link = WEB + link
-    return ("별표", clean(f"{head} {title}"), join(texts(u.get("별표내용"))), link)
+    # 한글 파일이 줄바꿈이 깔끔해서 먼저, 안 되면 PDF (주소 여러 개는 띄어쓰기로 나눠 적는다 — 주소엔 빈칸이 없다)
+    links = [WEB + x if x.startswith("/") else x for x in (g(u, "별표서식파일링크"), g(u, "별표서식PDF파일링크")) if x]
+    return ("별표", clean(f"{head} {title}"), join(texts(u.get("별표내용"))), " ".join(dict.fromkeys(links)))
 
 
 def _addenda(j) -> list[tuple]:
@@ -524,26 +523,42 @@ class Collector:
     def files(self) -> None:
         """첨부파일·글 없는 별표의 파일을 받아 글자를 뽑는다 (PDF·한글·워드). 이미 뽑은 것은 건너뛴다."""
         from hff import docfile
-        links = [r[0] for r in self.con.execute(
-            "SELECT DISTINCT link FROM units WHERE link != '' AND (part = '첨부' OR text = '' OR text IS NULL)"
-            " AND link NOT IN (SELECT link FROM files WHERE ver = ? AND status != 'error')", (docfile.VERSION,))]
-        self.stats["파일 할 일"] = len(links)
-        for i, link in enumerate(links):
-            self.progress("파일 글자 뽑기", i, len(links))
-            kind, status, text, note, size, data = "", "error", "", "", 0, b""
-            try:
-                data = self.api.download(link)
-                size = len(data)
-                kind, text = docfile.extract(data)
-                status = "ok" if text.strip() else "empty"
-            except docfile.Unsupported as e:
-                kind, status, note = docfile.kind_of(data), "skip", str(e)
-            except Exception as e:  # noqa: BLE001 (파일 하나가 안 돼도 나머지는 계속)
-                note = self.api.scrub(f"{type(e).__name__}: {e}")[:300]
-            self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
-                             (link, kind, status, size, text, note, docfile.VERSION, time.time()))
-            self.con.commit()
-            self.stats[f"파일:{status}"] += 1
+        done = {lk: st for lk, st in self.con.execute(
+            "SELECT link, status FROM files WHERE ver = ? AND status != 'error'", (docfile.VERSION,))}
+        todo = []
+        for (field,) in self.con.execute(
+                "SELECT DISTINCT link FROM units WHERE link != '' AND (part = '첨부' OR text = '' OR text IS NULL)"):
+            need = []  # 앞의 것부터 차례로: 글자를 뽑은 것을 만나면 끝. 그 앞에서 아직 안 해 본 것만 한다
+            for c in field.split():  # (PDF로 먼저 읽어 둔 별표도 앞의 한글 파일을 한 번 해 본다)
+                if done.get(c) == "ok":
+                    break
+                if c not in done:
+                    need.append(c)
+            if need:
+                todo.append(need)
+        self.stats["파일 할 일"] = len(todo)
+        for i, cands in enumerate(todo):
+            self.progress("파일 글자 뽑기", i, len(todo))
+            for link in cands:
+                if self._file(link, docfile) == "ok":
+                    break
+
+    def _file(self, link: str, docfile) -> str:
+        kind, status, text, note, size, data = "", "error", "", "", 0, b""
+        try:
+            data = self.api.download(link)
+            size = len(data)
+            kind, text = docfile.extract(data)
+            status = "ok" if text.strip() else "empty"
+        except docfile.Unsupported as e:
+            kind, status, note = docfile.kind_of(data), "skip", str(e)
+        except Exception as e:  # noqa: BLE001 (파일 하나가 안 돼도 나머지는 계속)
+            note = self.api.scrub(f"{type(e).__name__}: {e}")[:300]
+        self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
+                         (link, kind, status, size, text, note, docfile.VERSION, time.time()))
+        self.con.commit()
+        self.stats[f"파일:{status}"] += 1
+        return status
 
     def run(self) -> None:
         """단계마다 따로: 한 단계가 실패해도 다음 단계는 해 본다 (인증 실패만 바로 멈춤)."""
