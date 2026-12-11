@@ -523,8 +523,10 @@ class Collector:
     def files(self) -> None:
         """첨부파일·글 없는 별표의 파일을 받아 글자를 뽑는다 (PDF·한글·워드). 이미 뽑은 것은 건너뛴다."""
         from hff import docfile
+        # 실패한 것, 예전엔 못 읽던 종류(압축·모름 등 — 읽는 기능이 늘었을 수 있음)는 다시 해 본다
         done = {lk: st for lk, st in self.con.execute(
-            "SELECT link, status FROM files WHERE ver = ? AND status != 'error'", (docfile.VERSION,))}
+            "SELECT link, status FROM files WHERE ver = ? AND status != 'error'"
+            " AND NOT (status = 'skip' AND kind IN ('zip', 'unknown', 'ole', ''))", (docfile.VERSION,))}
         todo = []
         for (field,) in self.con.execute(
                 "SELECT DISTINCT link FROM units WHERE link != '' AND (part = '첨부' OR text = '' OR text IS NULL)"):

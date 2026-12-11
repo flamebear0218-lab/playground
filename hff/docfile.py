@@ -39,6 +39,8 @@ def kind_of(data: bytes) -> str:
     if data[:6] in (b"GIF87a", b"GIF89a") or data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" \
             or data[:2] == b"BM" or data[:4] in (b"II*\x00", b"MM\x00*"):
         return "image"
+    if data[:5] == b"<?xml" and b"<HWPML" in data[:2000]:
+        return "hwpml"
     head = data[:300].lstrip().lower()
     if head.startswith((b"<!doctype html", b"<html", b"<script")) or (len(data) < 200 and b"<" in head):
         return "html"
@@ -165,7 +167,40 @@ def hwp_text(data: bytes) -> str:
     return "\n".join(out)
 
 
-READERS = {"pdf": pdf_text, "hwpx": hwpx_text, "docx": docx_text, "hwp": hwp_text}
+def hwpml_text(data: bytes) -> str:
+    """옛 한글 XML 형식(HWPML): <P> 문단 안의 <CHAR> 글자."""
+    return _xml_text(data, para_tags=("P",), text_tags=("CHAR",))
+
+
+def _zip_name(info: zipfile.ZipInfo) -> str:
+    if info.flag_bits & 0x800:  # 이름이 UTF-8로 적힌 압축
+        return info.filename
+    try:  # 한국 윈도우에서 만든 압축은 이름이 CP949
+        return info.filename.encode("cp437").decode("cp949")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return info.filename
+
+
+def zip_text(data: bytes) -> str:
+    """압축 파일: 안의 파일을 이름 순서대로 하나씩 읽어 이어 붙인다 (읽을 수 없는 것은 건너뜀)."""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    out = []
+    for info in sorted(z.infolist(), key=_zip_name):
+        if info.is_dir() or info.file_size > 60_000_000:
+            continue
+        inner = z.read(info)
+        kind = kind_of(inner)
+        reader = READERS.get(kind) if kind != "zip" else None  # 압축 속 압축은 풀지 않는다
+        if reader:
+            name = _zip_name(info).rsplit("/", 1)[-1]
+            out.append(f"[{name}]\n{reader(inner)}")
+    if not out:
+        raise Unsupported("압축 안에 읽을 수 있는 파일이 없음")
+    return "\n\n".join(out)
+
+
+READERS = {"pdf": pdf_text, "hwpx": hwpx_text, "docx": docx_text, "hwp": hwp_text, "hwpml": hwpml_text}
+ALL_READERS = {**READERS, "zip": zip_text}
 
 
 def extract(data: bytes) -> tuple[str, str]:
@@ -175,7 +210,7 @@ def extract(data: bytes) -> tuple[str, str]:
         raise Unsupported("그림 파일 (글자 없음)")
     if kind == "html":
         raise Unsupported("파일 대신 웹 페이지 (파일이 없음)")
-    reader = READERS.get(kind)
+    reader = ALL_READERS.get(kind)
     if reader is None:
         raise Unsupported(f"읽을 수 없는 종류 ({kind})")
     return kind, tidy(reader(data))

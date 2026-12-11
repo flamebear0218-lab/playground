@@ -65,3 +65,31 @@ def test_pdf(tmp_path):
     w.write(buf)
     kind, text = docfile.extract(buf.getvalue())
     assert kind == "pdf" and text == ""  # 빈 쪽: 글자 없음 (수집기는 'empty'로 적는다)
+
+
+def test_zip_reads_each_inner_file_with_korean_names():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("고시/둘째.hwpx", hwpx(["둘째 파일"]))
+        z.writestr("고시/첫째.hwpx", hwpx(["첫째 파일"]))
+        z.writestr("고시/그림.gif", b"GIF89a")  # 못 읽는 것은 건너뜀
+    kind, text = docfile.extract(buf.getvalue())
+    assert kind == "zip"
+    assert text.index("[둘째.hwpx]") < text.index("둘째 파일") < text.index("[첫째.hwpx]") < text.index("첫째 파일")
+    assert "gif" not in text
+
+
+def test_zip_without_readable_files_is_skipped():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("a.gif", b"GIF89a")
+    with pytest.raises(docfile.Unsupported, match="압축"):
+        docfile.extract(buf.getvalue())
+
+
+def test_hwpml_old_hangul_xml():
+    xml = ('<?xml version="1.0" encoding="utf-8"?><HWPML><BODY><SECTION><P><TEXT><CHAR>제1조(목적)</CHAR>'
+           '<CHAR> 이 고시는</CHAR></TEXT></P><P><TEXT><TABLE><CELL><PARALIST><P><TEXT><CHAR>칸</CHAR></TEXT></P>'
+           '</PARALIST></CELL></TABLE></TEXT></P></SECTION></BODY></HWPML>').encode()
+    kind, text = docfile.extract(xml)
+    assert kind == "hwpml" and text.splitlines() == ["제1조(목적) 이 고시는", "칸"]
