@@ -1,2 +1,7 @@
-streamlit[auth]==1.68.0
+# FromSON 서버(FastAPI) 설치 목록. 시험할 때는 pytest도: pip install -r requirements.txt pytest
+fastapi>=0.120,<1
+uvicorn[standard]>=0.30
+authlib>=1.3
+httpx>=0.27
+itsdangerous>=2.1
 anthropic>=2.20,<3

@@ -1,4 +1,4 @@
-"""화면 꾸미기: 관리자가 '화면 꾸미기'에서 고른 색·크기 → 사이트 전체 CSS.
+"""화면 꾸미기: 관리자가 고른 색·크기 (theme.json). 화면(React)은 /api/theme으로 받아 색 변수로 쓴다.
 
 theme.json에 저장되고, 저장하면 모든 사용자 화면에 바로 적용된다.
 """
@@ -41,31 +41,3 @@ def merged(saved: dict | None) -> dict:
             t[k] = v
     return t
 
-
-def css(t: dict) -> str:
-    t = merged(t)
-    return f"""<style>
-html {{ font-size: {t['font_scale']}%; }}
-mark{{background:{t['highlight']};padding:0 1px;border-radius:2px}}
-section[data-testid="stSidebar"]{{background:{t['menu_bg']}}}
-section[data-testid="stSidebar"] *{{color:{t['menu_text']}}}
-section[data-testid="stSidebar"] [data-testid="stNavSectionHeader"]{{opacity:.75;font-weight:700;margin-top:.6rem}}
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]{{border-radius:6px}}
-section[data-testid="stSidebar"] a[data-testid="stSidebarNavLink"]:hover{{background:rgba(255,255,255,.08)}}
-section[data-testid="stSidebar"] a[aria-current="page"]{{background:{t['menu_active']} !important}}
-/* 왼쪽 메뉴 안 버튼(로그아웃): 메뉴 색에 어울리게 투명 + 얇은 테두리 */
-.st-key-logout button{{background:transparent;border:1px solid rgba(255,255,255,.35);color:{t['menu_text']}}}
-.st-key-logout button:hover{{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.6);color:{t['menu_text']}}}
-.hff-brand{{display:{'block' if t['show_brand'] else 'none'}}}
-.hff-brand-sub{{display:{'block' if t['show_brand'] else 'none'};opacity:.7}}
-.hff-crumb b{{color:{t['menu_bg']}}}
-.hff-kpi{{border-left:4px solid {t['menu_active']};border-radius:{t['radius'] // 2}px}}
-.hff-kpi .n{{color:{t['menu_bg']}}}
-.hff-card{{border-radius:{t['radius']}px}}
-.hff-card h4{{color:{t['menu_bg']}}}
-div[data-testid="stVerticalBlockBorderWrapper"]{{border-radius:{t['radius']}px}}
-button[kind="primary"],button[data-testid="stBaseButton-primary"],button[data-testid="stBaseButton-primaryFormSubmit"]{{
-  background:{t['menu_active']};border-color:{t['menu_active']};color:#fff}}
-button[kind="primary"]:hover,button[data-testid="stBaseButton-primary"]:hover,
-button[data-testid="stBaseButton-primaryFormSubmit"]:hover{{filter:brightness(1.12);color:#fff}}
-</style>"""

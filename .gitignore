@@ -219,11 +219,7 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-# Streamlit
-.streamlit/secrets.toml
-
 # Secrets / local data
-.streamlit/secrets.toml
 .env
 
 # Local search DB (built from data/hff.sqlite.xz)
@@ -238,8 +234,6 @@ data/food.download
 # 화면 확인용 캡처 (저장소에 올리지 않음)
 /t[0-9]*_*.png
 data/local_store/
-static/vocab_*.json
-static/*.tmp
 
 # 서버에만 있는 파일
 .branch

@@ -64,15 +64,15 @@ else
     echo "SESSION_SECRET=$(openssl rand -base64 48 | tr -d '\n/+=')"
     echo "STORE_REPO=flamebear0218-lab/playground-config"
   } > "$DIR/.env"
-  echo "값은 Streamlit Secrets에 넣어 둔 것과 같아요. 모르면 엔터로 건너뛰고 나중에 넣어도 돼요."
+  echo "모르면 엔터로 건너뛰고 나중에 넣어도 돼요 (nano /opt/fromson/.env)."
   echo "(비밀값은 쳐도 화면에 안 보여요. 붙여 넣기: 마우스 오른쪽 또는 Ctrl+Shift+V)"
   ask ADMINS "관리자 구글 이메일 (쉼표로 여러 명)"
-  ask ADMIN_PASSWORD "관리 메뉴 비밀번호 (Secrets의 admin_password)" secret
-  ask CONTACT "로그인 화면 문의처 (Secrets의 contact)"
-  ask GOOGLE_CLIENT_ID "구글 로그인 client_id (Secrets [auth])"
-  ask GOOGLE_CLIENT_SECRET "구글 로그인 client_secret (Secrets [auth])" secret
-  ask STORE_TOKEN "설정 저장소 열쇠 github_pat_… (Secrets [store] token)" secret
-  ask ANTHROPIC_API_KEY "AI 키 sk-ant-… (Secrets [anthropic] api_key)" secret
+  ask ADMIN_PASSWORD "관리 메뉴 비밀번호" secret
+  ask CONTACT "로그인 화면 문의처"
+  ask GOOGLE_CLIENT_ID "구글 로그인 client_id"
+  ask GOOGLE_CLIENT_SECRET "구글 로그인 client_secret" secret
+  ask STORE_TOKEN "설정 저장소 열쇠 github_pat_…" secret
+  ask ANTHROPIC_API_KEY "AI 키 sk-ant-…" secret
   chmod 600 "$DIR/.env"
   umask 022
 fi

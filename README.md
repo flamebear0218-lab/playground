@@ -21,12 +21,11 @@
 | `web/` | React + TypeScript + Vite: 홈(통합검색·AI 답변), 검색 화면(조건 줄·결과·상세·비교), 사용자 관리 |
 | `scripts/` | 데이터 만들기·갱신 (GitHub Actions에서 실행) |
 | `tests/` | 정답지 시험 (pytest). 화면 쪽 시험은 `web/src/*.test.ts` (vitest) |
-| `app.py` | 예전 Streamlit 화면. 새 서버로 옮기면 지운다 |
 
 ## 내 컴퓨터에서 실행
 
 ```bash
-pip install -r requirements-server.txt pytest
+pip install -r requirements.txt pytest
 cd web && npm install && npm run build && cd ..
 HFF_DEV_USER=me@example.com HFF_ADMINS=me@example.com HFF_FAKE_AI=1 uvicorn server.main:create_app --factory --port 8000
 ```

@@ -1,6 +1,6 @@
 """설정 저장소: 허용 사용자 목록·화면 꾸미기 같은 '계속 남아야 하는' 작은 JSON 파일.
 
-- GitHubStore: 비공개 저장소(playground-config)에 파일로 저장. Streamlit 서버는 재시작하면 파일이 지워지므로 여기에 둔다.
+- GitHubStore: 비공개 저장소(playground-config)에 파일로 저장. 서버를 새로 설치해도 목록이 남도록 여기에 둔다.
 - LocalStore: 내 컴퓨터에서 시험할 때 (data/local_store 폴더). 배포 서버에서는 재시작하면 사라진다.
 """
 from __future__ import annotations

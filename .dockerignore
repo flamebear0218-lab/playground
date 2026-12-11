@@ -11,7 +11,6 @@ data/local_store
 data/samples
 static
 .env
-.streamlit
 *.png
 !assets/*.png
 data/ai_cache.sqlite

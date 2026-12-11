@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: 정답지 시험
-        run: pip install -r requirements-server.txt pytest && python -m pytest -q
+        run: pip install -r requirements.txt pytest && python -m pytest -q
       - name: 전체 데이터 받아 검색 파일 만들기
         env:
           FOODSAFETY_API_KEY: ${{ secrets.FOODSAFETY_API_KEY }}

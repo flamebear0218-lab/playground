@@ -33,12 +33,32 @@ h5 { margin: 1rem 0 .3rem; font-size: .95rem; }
 .side .logo { display: flex; justify-content: center; padding: .4rem 0 1.4rem; }
 .side .logo img { width: 12.5rem; max-width: 100%; height: auto; }
 .side nav { flex: 1; }
-.side nav a {
-  display: block; padding: .5rem .8rem; border-radius: 6px; text-decoration: none; font-size: .95rem; margin: 1px 0;
-}
+.side nav a { display: block; text-decoration: none; border-radius: 6px; margin: 1px 0; }
 .side nav a:hover { background: rgba(255, 255, 255, .08); }
 .side nav a.active { background: var(--accent); color: #fff; }
-.side .sec { font-size: .8rem; font-weight: 700; opacity: .7; margin: 1rem .8rem .3rem; }
+/* 위 단계(홈·묶음 제목): 크고 진하게 */
+.side nav a.top, .side nav a.sec { padding: .55rem .8rem; font-size: 1.02rem; font-weight: 700; letter-spacing: -.01em; }
+.side .side-grp { margin-top: 1.25rem; }
+/* 아래 단계: 작게 + 들여쓰기 + 왼쪽 가는 줄로 소속 표시 */
+.side .sub { margin: .2rem 0 0 1.15rem; padding-left: .55rem; border-left: 1px solid rgba(255, 255, 255, .14); }
+.side .sub a { padding: .38rem .7rem; font-size: .88rem; opacity: .82; }
+.side .sub a:hover, .side .sub a.active { opacity: 1; }
+/* 메뉴 접기(«)·펴기(») */
+.side-toggle {
+  position: absolute; top: .55rem; right: .55rem; width: 1.7rem; height: 1.7rem; border: none; border-radius: 6px;
+  background: transparent; color: var(--menu-text); opacity: .55; font-size: 1.05rem; line-height: 1; cursor: pointer;
+}
+.side-toggle:hover { opacity: 1; background: rgba(255, 255, 255, .1); }
+.side-open {
+  display: none; position: fixed; top: .9rem; left: 0; z-index: 25; width: 1.6rem; height: 2.4rem; border: none;
+  border-radius: 0 8px 8px 0; background: var(--menu-bg); color: var(--menu-text); font-size: 1.05rem; cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .15);
+}
+.side-open:hover { background: var(--accent); color: #fff; }
+.side, main { transition: transform .2s, margin-left .2s; }
+.side-closed .side { transform: translateX(-100%); }
+.side-closed main { margin-left: 0; }
+.side-closed .side-open { display: block; }
 .side .user { font-size: .82rem; opacity: .9; border-top: 1px solid rgba(255, 255, 255, .12); padding-top: .8rem; }
 .side-btn { margin-top: .5rem; background: transparent; border: 1px solid rgba(255, 255, 255, .35); color: var(--menu-text); }
 .side-btn:hover { background: rgba(255, 255, 255, .1); }
@@ -52,6 +72,7 @@ main > footer { margin-top: 3rem; border-top: 1px solid var(--line); padding-top
   .menu-open .side { transform: none; }
   .menu-open .backdrop { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 15; }
   main { margin-left: 0; padding: 3.4rem 1rem 1rem; }
+  .side-open { display: none !important; }  /* 휴대폰은 ☰ 버튼으로 연다 */
   .menu-btn {
     display: block; position: fixed; top: .6rem; left: .6rem; z-index: 10; font-size: 1.3rem; border: none;
     background: var(--menu-bg); color: var(--menu-text); width: 2.4rem; height: 2.4rem; border-radius: 8px; cursor: pointer;

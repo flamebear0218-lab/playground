@@ -78,12 +78,10 @@ def test_store_conflict_detected(store):
         store.write("a.json", {"n": 3}, sha, "옛날 것으로")
 
 
-def test_theme_merge_and_css():
+def test_theme_merge():
     t = theme.merged({"menu_bg": "#000000", "font_scale": "500", "radius": "x", "unknown": 1, "highlight": "red"})
     assert t["menu_bg"] == "#000000"
     assert t["font_scale"] == 200          # 너무 크면 최대값
     assert t["radius"] == theme.DEFAULT["radius"]      # 숫자가 아니면 기본값
     assert t["highlight"] == theme.DEFAULT["highlight"]  # 색 모양이 아니면 기본값
     assert "unknown" not in t
-    css = theme.css(t)
-    assert "#000000" in css and "font-size: 200%" in css

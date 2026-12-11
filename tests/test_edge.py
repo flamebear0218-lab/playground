@@ -1,5 +1,4 @@
 """정답지 시험: 일부러 만든 함정 사례 (실제 제품 아님)."""
-from hff.highlight import mark
 from hff.schema import strip_parens
 from hff.search import search, variants
 
@@ -66,22 +65,6 @@ def test_no_partial_for_two_terms(edge):
 def test_multiple_condition_rows(edge):
     res = search(edge, "products", [("제품명", "홍삼"), ("원재료", "농축액")])
     assert set(nos(res.rows)) == {"E7", "E8"}
-
-
-def test_mark_basic():
-    assert mark("6년근 홍삼 스틱", ["홍삼스틱"]) == "6년근 <mark>홍삼 스틱</mark>"
-    assert mark("Vitamin C", ["vitaminc"]) == "<mark>Vitamin C</mark>"
-
-
-def test_mark_does_not_break_html():
-    # 'amp'가 &amp; 안을 칠하면 안 된다. 원래 글의 &는 안전하게 바뀐다
-    out = mark("A&B 비타민", ["amp", "a"])
-    assert out == "<mark>A</mark>&amp;B 비타민"
-    assert mark("<script>", ["홍삼"]) == "&lt;script&gt;"
-
-
-def test_mark_overlap_merged():
-    assert mark("홍삼홍삼", ["홍삼", "삼홍"]) == "<mark>홍삼홍삼</mark>"
 
 
 def test_search_raw_columns(edge):

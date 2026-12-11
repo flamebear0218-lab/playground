@@ -2,7 +2,6 @@
 
 - logo_light.png      가로형, 밝은 배경용 (원래 색)
 - logo_dark.png       가로형, 어두운 메뉴용 (갈색 'rom'을 밝은 크림색으로)
-- logo_dark_small.png 위 어두운 판 작은 크기 (예전 Streamlit 메뉴용)
 - logo_square.png / logo_square_dark.png   정사각형(From/SON 쌓은 모양) — 필요할 때 쓰려고 보관
 - logo_mark.png       탭·앱 아이콘: 로고의 F와 S만 오려 꽉 채운 'FS' (굵게, 16px 탭에서도 보이게)
 - logo_fson.png       'FS / ON' 2×2 판 (보관용)
@@ -123,7 +122,6 @@ def main() -> None:
     sq = crop(white_to_alpha(Image.open(ROOT / "design" / "logo_source" / "logo_square_original.webp")))
     fit(wide, 800).save(A / "logo_light.png", optimize=True)
     fit(for_dark(wide), 800).save(A / "logo_dark.png", optimize=True)
-    fit(for_dark(wide), 480).save(A / "logo_dark_small.png", optimize=True)
     square(sq, 512, pad_ratio=0.03).save(A / "logo_square.png", optimize=True)
     square(for_dark(sq), 512, pad_ratio=0.03).save(A / "logo_square_dark.png", optimize=True)
     fson(wide, 512, pad_ratio=0.06).save(A / "logo_fson.png", optimize=True)

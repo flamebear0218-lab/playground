@@ -30,7 +30,6 @@ export function Home() {
             <SearchBox
               value={q}
               label="통합검색"
-              placeholder="원료·제품명·업소명, 또는 문장으로 질문 (예: 비타민D 1일 섭취량이 얼마야?)"
               vocab={meta.vocab.home ? { name: "home", version: meta.vocab.home } : null}
               autoFocus={!q}
               onChange={setDraft}

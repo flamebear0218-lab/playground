@@ -12,8 +12,8 @@ RUN npm run build
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 FROMSON_DATA_DIR=/data
 WORKDIR /app
-COPY requirements-server.txt ./
-RUN pip install --no-cache-dir -r requirements-server.txt
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
 COPY hff/ hff/
 COPY server/ server/
 COPY --from=web /src/web/dist web/dist

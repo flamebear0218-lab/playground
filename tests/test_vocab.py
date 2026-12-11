@@ -20,9 +20,3 @@ def test_merge_dedupes():
     assert vocab.merge(["비타민 C", "아연"], ["비타민C", "셀렌"]) == ["비타민 C", "아연", "셀렌"]
     assert vocab.merge(["a1", "b1", "c1"], limit=2) == ["a1", "b1"]
 
-
-def test_write(tmp_path, monkeypatch):
-    monkeypatch.setattr(vocab, "STATIC", tmp_path)
-    url = vocab.write("p_raw", "abcdef1234567", ["비타민 C"])
-    assert url == "/app/static/vocab_p_raw_abcdef1234.json"
-    assert (tmp_path / "vocab_p_raw_abcdef1234.json").read_text("utf-8") == '["비타민 C"]'

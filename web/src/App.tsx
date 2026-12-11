@@ -82,31 +82,49 @@ function Layout() {
   const meta = useMeta();
   const me = useMe();
   const [open, setOpen] = useState(false); // 휴대폰: 메뉴 펼침
+  // 컴퓨터: 메뉴 접기 (브라우저가 기억해서 다시 들어와도 그대로)
+  const [closed, setClosed] = useState(() => localStorage.getItem("fromson.sideClosed") === "1");
   const loc = useLocation();
   useEffect(() => setOpen(false), [loc.pathname, loc.search]);
+  const toggle = (v: boolean) => {
+    setClosed(v);
+    localStorage.setItem("fromson.sideClosed", v ? "1" : "0");
+  };
 
   const menu: Record<string, [string, string][]> = {};
   for (const [t, tab] of Object.entries(meta.tabs)) (menu[tab.group] ??= []).push([tab.title, `/${t}`]);
   if (meta.role === "admin") menu["관리"] = [["사용자 관리", "/admin-users"]];
 
   return (
-    <div className={"layout" + (open ? " menu-open" : "")}>
+    <div className={"layout" + (open ? " menu-open" : "") + (closed ? " side-closed" : "")}>
       <aside className="side">
+        <button
+          className="side-toggle"
+          aria-label="메뉴 접기"
+          title="메뉴 접기"
+          onClick={() => (open ? setOpen(false) : toggle(true))}
+        >
+          «
+        </button>
         <Link to="/" className="logo" aria-label="홈으로">
           <img src="/logo_dark.png" alt="FromSON" />
         </Link>
         <nav>
-          <NavLink to="/" end>
+          <NavLink to="/" end className="top">
             홈
           </NavLink>
           {Object.entries(menu).map(([g, items]) => (
-            <div key={g}>
-              <div className="sec">{g}</div>
-              {items.map(([title, to]) => (
-                <NavLink key={to} to={to}>
-                  {title}
-                </NavLink>
-              ))}
+            <div key={g} className="side-grp">
+              <NavLink to={`/${meta.groups[g]}`} end className="sec">
+                {g}
+              </NavLink>
+              <div className="sub">
+                {items.map(([title, to]) => (
+                  <NavLink key={to} to={to}>
+                    {title}
+                  </NavLink>
+                ))}
+              </div>
             </div>
           ))}
         </nav>
@@ -123,15 +141,16 @@ function Layout() {
           </div>
         )}
       </aside>
+      <button className="side-open" aria-label="메뉴 펴기" title="메뉴 펴기" onClick={() => toggle(false)}>
+        »
+      </button>
       <div className="backdrop" onClick={() => setOpen(false)} />
       <main>
         <button className="menu-btn" aria-label="메뉴" onClick={() => setOpen(!open)}>
           ☰
         </button>
         <Outlet />
-        <footer className="caption">
-          자료: 식품의약품안전처 식품안전나라 Open API. 최신·정확한 정보는 식품안전나라에서 확인하세요.
-        </footer>
+        <footer className="caption">자료: 식품의약품안전처 식품안전나라 Open API</footer>
       </main>
     </div>
   );
