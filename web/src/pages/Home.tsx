@@ -54,7 +54,7 @@ export function Home() {
           <h3 className="grp">
             <Link to={groupPath(meta, g)}>{g}</Link>
           </h3>
-          <Cards items={tables.map((t) => ({ title: meta.tabs[t].title, desc: meta.tabs[t].desc, to: `/${t}` }))} />
+          <Cards items={tables.map((t) => ({ title: meta.tabs[t].title, to: `/${t}` }))} />
         </div>
       ))}
 

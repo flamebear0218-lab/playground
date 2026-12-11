@@ -120,7 +120,7 @@ function Users() {
         <div className="cond">
           <label className="field grow">
             이메일
-            <input value={form.email} placeholder="name@gmail.com" onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </label>
           <label className="field grow">
             메모

@@ -7,10 +7,10 @@ export function GroupPage({ group }: { group: string }) {
   const meta = useMeta();
   const items: CardItem[] =
     group === "관리"
-      ? [{ title: "사용자 관리", desc: "허용한 이메일·권한·접속 기록 관리", to: "/admin-users" }]
+      ? [{ title: "사용자 관리", to: "/admin-users" }]
       : Object.entries(meta.tabs)
           .filter(([, t]) => t.group === group)
-          .map(([k, t]) => ({ title: t.title, desc: t.desc, to: `/${k}` }));
+          .map(([k, t]) => ({ title: t.title, to: `/${k}` }));
   return (
     <div className="page">
       <Crumb parts={[["홈", "/"], [group, null]]} />

@@ -128,7 +128,7 @@ main > footer { margin-top: 3rem; border-top: 1px solid var(--line); padding-top
 .grp a:hover { color: var(--accent); }
 .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: .9rem; margin-top: .6rem; }
 .card {
-  display: flex; flex-direction: column; justify-content: space-between; min-height: 9.5rem; border: 1px solid var(--line);
+  display: flex; flex-direction: column; justify-content: space-between; min-height: 6.2rem; border: 1px solid var(--line);
   border-radius: var(--radius); padding: 1rem 1.1rem; text-decoration: none; background: #fff; transition: border-color .15s, box-shadow .15s;
 }
 .card:hover { border-color: var(--accent); box-shadow: 0 4px 16px rgba(38, 34, 31, .07); }

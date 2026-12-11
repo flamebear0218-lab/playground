@@ -46,7 +46,7 @@ export function Crumb({ parts }: { parts: [string, string | null][] }) {
   );
 }
 
-export type CardItem = { title: string; desc: string; to: string };
+export type CardItem = { title: string; to: string };
 
 /** 메뉴 카드: 모두 같은 높이, '열기'는 맨 아래 */
 export function Cards({ items }: { items: CardItem[] }) {
@@ -55,7 +55,6 @@ export function Cards({ items }: { items: CardItem[] }) {
       {items.map((c) => (
         <Link key={c.to} to={c.to} className="card">
           <h4>{c.title}</h4>
-          <p>{c.desc}</p>
           <span className="open">열기 →</span>
         </Link>
       ))}

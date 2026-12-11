@@ -49,7 +49,6 @@ export function SearchPage({ table }: { table: string }) {
         <div>
           <Crumb parts={[["홈", "/"], [tab.group, groupPath(meta, tab.group)], [tab.title, null]]} />
           <h2>{tab.title}</h2>
-          <p className="caption">{tab.desc}</p>
         </div>
         <button className="btn" onClick={() => setRows([{ f: "전체", q: "" }])}>
           ↺ 초기화
@@ -75,7 +74,6 @@ export function SearchPage({ table }: { table: string }) {
                 <SearchBox
                   value={r.q}
                   vocab={vname && vver ? { name: vname, version: vver } : null}
-                  placeholder={i === 0 ? "쉼표로 여러 단어 (모두 들어간 것)" : ""}
                   autoFocus={i === 0 && !r.q}
                   onSubmit={(v) => v !== r.q && update(i, { q: v })}
                 />
