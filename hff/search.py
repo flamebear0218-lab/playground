@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import json
 import lzma
+import os
 import pathlib
 import re
 import shutil
@@ -17,7 +18,9 @@ from hff.schema import SEARCH_COLS, SEP, normalize
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DB_XZ = ROOT / "data" / "hff.sqlite.xz"
-DB = ROOT / "data" / "hff.sqlite"
+# 압축을 푼 검색 파일을 둘 곳. 서버(Docker)에서는 설치 상자를 바꿔도 남는 보관함(/data)을 쓴다.
+WORK = pathlib.Path(os.environ.get("FROMSON_DATA_DIR") or ROOT / "data")
+DB = WORK / "hff.sqlite"
 SYNONYMS = ROOT / "data" / "synonyms.json"
 
 LIMIT = 1000   # 목록에 보여 줄 최대 건수

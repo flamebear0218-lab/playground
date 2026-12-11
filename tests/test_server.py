@@ -212,3 +212,8 @@ def test_user_cannot_open_admin(data):
 
 def test_unknown_api_path_is_404_not_page(client):
     assert client.get("/api/없는주소").status_code == 404
+
+
+def test_page_paths_accept_head(client):
+    """감시 도구는 HEAD로 '살아 있니?'를 묻는다 → 405(허용 안 함)가 아니어야 한다."""
+    assert client.head("/products").status_code != 405

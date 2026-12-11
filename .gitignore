@@ -240,3 +240,6 @@ data/food.download
 data/local_store/
 static/vocab_*.json
 static/*.tmp
+
+# 서버에만 있는 파일
+.branch

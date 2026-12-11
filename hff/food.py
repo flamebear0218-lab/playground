@@ -136,10 +136,11 @@ REPO = _os.environ.get("GITHUB_REPOSITORY", "flamebear0218-lab/playground")
 RAW_TAG = "food-raw"      # 사람이 올린 전체 CSV
 DB_TAG = "food-db"        # 자동으로 만든 검색 파일
 ROOT = _pathlib.Path(__file__).resolve().parent.parent
-DB = ROOT / "data" / "food.sqlite"
+WORK = _pathlib.Path(_os.environ.get("FROMSON_DATA_DIR") or ROOT / "data")  # 받은 파일을 둘 곳 (서버는 /data)
+DB = WORK / "food.sqlite"
 DB_XZ = ROOT / "data" / "food.sqlite.xz"
 VERSION_FILE = ROOT / "data" / "food.version"          # 저장소에 올라가는 '최신 판' 표시
-LOCAL_VERSION = ROOT / "data" / "food.local_version"    # 이 서버에 풀어 둔 판
+LOCAL_VERSION = WORK / "food.local_version"    # 이 서버에 풀어 둔 판
 KST = _dt.timezone(_dt.timedelta(hours=9))
 
 

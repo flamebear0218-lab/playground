@@ -1,0 +1,17 @@
+# Caddy: https 인증서를 자동으로 받고(무료, Let's Encrypt) 3개월마다 저절로 갱신한다.
+# www.fromson.co.kr 로 들어오면 fromson.co.kr 로 보낸다.
+
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}

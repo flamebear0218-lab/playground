@@ -1,0 +1,39 @@
+# 코드를 올릴 때마다 자동 시험 (CI): 서버 정답지(pytest) + 화면 정답지(vitest) + 화면 빌드 + 설치 상자(Docker) 빌드
+name: 자동 시험
+on:
+  push:
+    paths-ignore: ["data/**", "**.md"]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-server.txt pytest
+      - run: python -m pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t fromson:ci .

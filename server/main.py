@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from hff import ai, theme, vocab
+from hff.search import WORK
 from hff.store import GitHubStore, LocalStore
 from server import api, auth
 from server.config import ROOT, Settings
@@ -56,7 +57,7 @@ class Ctx:
         self.food = food_data or FoodData(vocab_store=self.vocab)
         if store is None:
             store = (GitHubStore(settings.store_repo, settings.store_token) if settings.store_token
-                     else LocalStore(ROOT / "data" / "local_store"))
+                     else LocalStore(WORK / "local_store"))
         self.store = store
         self.oauth = None
         self._ai_client = ai_client
@@ -145,7 +146,7 @@ def create_app(settings: Settings | None = None, ctx: Ctx | None = None) -> Fast
         raise HTTPException(404, "없는 주소예요.")
 
     # React 화면: 만들어 둔 파일이 있으면 내보내고, 그 밖의 주소(/products 등)는 모두 index.html (화면이 알아서 그린다)
-    @app.get("/{path:path}", include_in_schema=False)
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def spa(path: str, request: Request):
         index = DIST / "index.html"
         if not index.exists():

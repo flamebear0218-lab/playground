@@ -1,0 +1,16 @@
+.git
+**/__pycache__
+**/node_modules
+web/dist
+data/*.sqlite
+data/*.tmp
+data/*.download
+data/*.local_version
+data/hff.version
+data/local_store
+data/samples
+static
+.env
+.streamlit
+*.png
+!assets/*.png
