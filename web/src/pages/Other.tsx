@@ -25,7 +25,7 @@ export function LoginScreen() {
   const failed = new URLSearchParams(window.location.search).has("login_error");
   return (
     <div className="login">
-      <img src="/logo_light.png" alt="FromSon" />
+      <img src="/logo_light.png" alt="FromSON" />
       <p>
         관리자에게 사용 권한을 받은 뒤,
         <br />

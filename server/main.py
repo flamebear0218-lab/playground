@@ -1,4 +1,4 @@
-"""FromSon 서버 (FastAPI): API + 만들어 둔 React 화면(web/dist)을 함께 내보낸다.
+"""FromSON 서버 (FastAPI): API + 만들어 둔 React 화면(web/dist)을 함께 내보낸다.
 
 실행 (내 컴퓨터):  uvicorn server.main:create_app --factory --reload
 화면 개발 중에는 web 폴더에서 npm run dev (화면이 /api 요청을 이 서버로 넘긴다).
@@ -133,7 +133,7 @@ def count(con, table: str) -> int:
 
 def create_app(settings: Settings | None = None, ctx: Ctx | None = None) -> FastAPI:
     settings = settings or (ctx.settings if ctx else Settings.from_env())
-    app = FastAPI(title="FromSon", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="FromSON", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.ctx = ctx or Ctx(settings)
     secret = settings.session_secret or secrets.token_urlsafe(32)  # 없으면 켤 때마다 새로 (재시작하면 다시 로그인)
     app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="fromson",

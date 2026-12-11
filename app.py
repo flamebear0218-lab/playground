@@ -22,7 +22,7 @@ from hff.store import GitHubStore, LocalStore
 from hff.search import FIELDS, LIMIT, count, data_version, open_db, search, shapes
 
 # 브라우저 탭 아이콘: 정사각형 FromSON 로고
-APP_TITLE = "FromSon"
+APP_TITLE = "FromSON"
 APP_SUB = "일반식품·건강기능식품 검색"
 st.set_page_config(page_title=APP_TITLE, page_icon=str(pathlib.Path(__file__).parent / "assets" / "logo_mark.png"),
                    layout="wide", initial_sidebar_state="expanded")

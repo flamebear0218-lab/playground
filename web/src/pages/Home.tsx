@@ -22,7 +22,7 @@ export function Home() {
 
   return (
     <div className="page home">
-      <img src="/logo_light.png" alt="FromSon" className="homelogo" />
+      <img src="/logo_light.png" alt="FromSON" className="homelogo" />
       <div className="box search-box">
         <b>통합검색</b>
         <div className="cond">

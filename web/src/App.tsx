@@ -93,7 +93,7 @@ function Layout() {
     <div className={"layout" + (open ? " menu-open" : "")}>
       <aside className="side">
         <Link to="/" className="logo" aria-label="홈으로">
-          <img src="/logo_dark.png" alt="FromSon" />
+          <img src="/logo_dark.png" alt="FromSON" />
         </Link>
         <nav>
           <NavLink to="/" end>
