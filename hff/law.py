@@ -607,11 +607,34 @@ class Runner:
             pass
         while True:
             try:
+                self.probe_once()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 if self.due():
                     self.run_once()
             except Exception:  # noqa: BLE001 (기록은 run_once가 남긴다)
                 pass
             time.sleep(600)
+
+    def probe_once(self, http=None) -> None:
+        """식약처 누리집 정찰 (판이 바뀌었을 때 한 번): 결과는 상태 주소의 probe 칸에."""
+        from hff import guide
+        con = connect(self.path)
+        row = con.execute("SELECT v FROM meta WHERE k='probe_rev'").fetchone()
+        if row and row[0] == guide.PROBE_REV:
+            con.close()
+            return
+        if http is None:
+            import httpx
+            http = httpx.Client(timeout=40.0)
+        self.phase = "식약처 누리집 정찰"
+        result = {"at": _t(time.time()), "pages": guide.probe(http)}
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('probe', ?)", (json.dumps(result, ensure_ascii=False),))
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('probe_rev', ?)", (guide.PROBE_REV,))
+        con.commit()
+        con.close()
+        self.phase = ""
 
     def due(self) -> bool:
         """다시 모을 때인가: 모으는 방법이 바뀌었거나, 마지막 성공이 오래됐고 방금 실패한 게 아니면.
@@ -693,6 +716,8 @@ class Runner:
             " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
+        row = con.execute("SELECT v FROM meta WHERE k='probe'").fetchone()
+        out["probe"] = json.loads(row[0]) if row else None
         con.close()
         return out
 
