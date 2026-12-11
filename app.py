@@ -49,7 +49,7 @@ div[class*="st-key-clr_"] button:hover{background:#8a8a8a;color:#fff}
 .st-key-crumb{gap:.35rem !important;margin-bottom:-.4rem}
 .st-key-crumb [data-testid="stPageLink"] a{padding:0;min-height:0;background:none}
 .st-key-crumb [data-testid="stPageLink"] p{font-size:.85rem;color:#7b8794}
-.st-key-crumb [data-testid="stPageLink"] a:hover p{color:#e4572e;text-decoration:underline}
+.st-key-crumb [data-testid="stPageLink"] a:hover p{color:#fa5200;text-decoration:underline}
 .st-key-crumb .hff-sep{font-size:.85rem;color:#b4bcc8}
 .st-key-crumb .hff-here{font-size:.85rem;font-weight:700;color:#26221f}
 .st-key-crumb [data-testid="stMarkdownContainer"] p{margin:0;line-height:1.5}
@@ -87,17 +87,17 @@ section[data-testid="stSidebar"] [data-testid="stSidebarLogo"]{display:none !imp
 .hff-homelogo{height:5.2rem;margin:-2.2rem 0 1.6rem -.4rem;display:block}
 /* 홈 메뉴 묶음 이름 (건강기능식품·일반식품): 메뉴 제목처럼 */
 [class*="st-key-grp_"]{margin-top:1.1rem}
-[class*="st-key-grp_"] [data-testid="stPageLink"] a{padding:.15rem 0 .15rem .7rem;border-left:4px solid #e4572e;
+[class*="st-key-grp_"] [data-testid="stPageLink"] a{padding:.15rem 0 .15rem .7rem;border-left:4px solid #fa5200;
   border-radius:0;background:none}
 [class*="st-key-grp_"] [data-testid="stPageLink"] p{font-size:1.15rem;font-weight:800;color:#26221f}
-[class*="st-key-grp_"] [data-testid="stPageLink"] a:hover p{color:#e4572e}
+[class*="st-key-grp_"] [data-testid="stPageLink"] a:hover p{color:#fa5200}
 [class*="st-key-grp_"] [data-testid="stIconMaterial"]{display:none}
 /* AI 답변 칸 */
 .st-key-aibox{border-color:#f0c9b9 !important;background:#fffaf7}
-.st-key-aidetail{border-color:#e4572e !important;background:#fff}
+.st-key-aidetail{border-color:#fa5200 !important;background:#fff}
 .hff-ai-tag{font-size:.78rem;color:#9a8f86;margin-left:.4rem;font-weight:400}
 .hff-ai-src{font-size:.82rem;color:#8a8077;margin:.4rem 0 .1rem}
-.hff-ai-kind{font-size:.75rem;color:#e4572e;border:1px solid #f0c9b9;border-radius:4px;padding:0 .3rem;margin-right:.3rem}
+.hff-ai-kind{font-size:.75rem;color:#fa5200;border:1px solid #f0c9b9;border-radius:4px;padding:0 .3rem;margin-right:.3rem}
 .hff-label{font-size:.875rem;margin-bottom:.25rem;color:inherit}
 .hff-kpi{background:#f7f4f1;padding:.6rem .9rem}
 .hff-kpi .n{font-size:1.45rem;font-weight:800}

@@ -10,7 +10,7 @@ PATH = "theme.json"
 DEFAULT = {
     "menu_bg": "#26221f",       # 왼쪽 메뉴 배경
     "menu_text": "#efe9e4",     # 왼쪽 메뉴 글자
-    "menu_active": "#e4572e",   # 지금 보고 있는 메뉴 / 강조 색
+    "menu_active": "#fa5200",   # 지금 보고 있는 메뉴 / 강조 색
     "highlight": "#ffe1d3",     # 찾은 말 칠하는 색
     "font_scale": 100,          # 글자 크기 (%)
     "radius": 10,               # 카드·상자 모서리 둥글기 (px)

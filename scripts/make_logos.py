@@ -3,11 +3,11 @@
 - logo_light.png      가로형, 밝은 배경용 (원래 색)
 - logo_dark.png       가로형, 어두운 메뉴용 (갈색 'rom'을 밝은 크림색으로)
 - logo_dark_small.png 위 어두운 판 작은 크기 (예전 Streamlit 메뉴용)
-- logo_mark.png       정사각형(쌓은 모양), 탭 아이콘용 (원래 색)
-- logo_mark_dark.png  정사각형, 브라우저 다크 모드 탭용
-- apple-touch-icon.png  휴대폰 홈 화면 아이콘 (흰 바탕 정사각형)
-- favicon.svg         탭 아이콘: 브라우저가 밝으면 logo_mark, 어두우면 logo_mark_dark
-실행: python scripts/make_logos.py
+- logo_square.png / logo_square_dark.png   정사각형(From/SON 쌓은 모양) — 필요할 때 쓰려고 보관
+- logo_mark.png       탭·앱 아이콘: 로고 글자를 오려 2×2로 놓은 'FS / ON' (모두 주황이라 밝은·어두운 탭 둘 다 OK)
+- apple-touch-icon.png  휴대폰 홈 화면 아이콘 (흰 바탕 + FS/ON)
+- favicon.svg         탭 아이콘 (logo_mark를 담은 SVG)
+실행: pip install scipy && python scripts/make_logos.py
 """
 import base64
 import io
@@ -61,6 +61,35 @@ def square(img: Image.Image, size: int, bg=None, pad_ratio: float = 0.08) -> Ima
     return cv
 
 
+def fson(wide: Image.Image, size: int, bg=None, pad_ratio: float = 0.12) -> Image.Image:
+    """가로 로고에서 F, S(하트 포함), ON(이어 쓴 덩어리)을 오려 2×2로:  F S / O N"""
+    from scipy import ndimage
+    a = np.array(wide)
+    lab, _ = ndimage.label(a[:, :, 3] > 60)
+    parts = []
+    for i, sl in enumerate(ndimage.find_objects(lab), 1):
+        m = lab[sl] == i
+        if m.sum() < 0.01 * (a[:, :, 3] > 60).sum():
+            continue
+        if np.median(a[sl][m][:, 0]) < 180:      # 갈색 rom은 뺀다
+            continue
+        piece = a.copy()
+        grow = ndimage.binary_dilation(lab == i, iterations=3)   # 가장자리 반투명까지
+        piece[~grow] = 0
+        ys, xs = np.where(grow)
+        parts.append((xs.min(), Image.fromarray(piece).crop((xs.min(), ys.min(), xs.max() + 1, ys.max() + 1))))
+    f, s_, on = [p for _, p in sorted(parts, key=lambda t: t[0])][:3]
+    gap = int(f.height * 0.06)
+    top_w = f.width + s_.width - int(f.width * 0.22)
+    w = max(top_w, on.width); h = max(f.height, s_.height) + gap + on.height
+    cv = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    x0 = (w - top_w) // 2; row = max(f.height, s_.height)
+    cv.alpha_composite(f, (x0, row - f.height))
+    cv.alpha_composite(s_, (x0 + f.width - int(f.width * 0.22), row - s_.height))
+    cv.alpha_composite(on, ((w - on.width) // 2, row + gap))
+    return square(cv, size, bg=bg, pad_ratio=pad_ratio)
+
+
 def b64(img: Image.Image) -> str:
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
@@ -73,17 +102,15 @@ def main() -> None:
     fit(wide, 800).save(A / "logo_light.png", optimize=True)
     fit(for_dark(wide), 800).save(A / "logo_dark.png", optimize=True)
     fit(for_dark(wide), 480).save(A / "logo_dark_small.png", optimize=True)
-    mark, mark_dark = square(sq, 512, pad_ratio=0.03), square(for_dark(sq), 512, pad_ratio=0.03)
+    square(sq, 512, pad_ratio=0.03).save(A / "logo_square.png", optimize=True)
+    square(for_dark(sq), 512, pad_ratio=0.03).save(A / "logo_square_dark.png", optimize=True)
+    mark = fson(wide, 512, pad_ratio=0.06)
     mark.save(A / "logo_mark.png", optimize=True)
-    mark_dark.save(A / "logo_mark_dark.png", optimize=True)
-    square(sq, 180, bg=(255, 255, 255, 255), pad_ratio=0.10).save(A / "apple-touch-icon.png", optimize=True)
-    small, small_dark = mark.resize((128, 128), Image.LANCZOS), mark_dark.resize((128, 128), Image.LANCZOS)
+    fson(wide, 180, bg=(255, 255, 255, 255), pad_ratio=0.14).save(A / "apple-touch-icon.png", optimize=True)
+    small = mark.resize((128, 128), Image.LANCZOS)
     (A / "favicon.svg").write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128">'
-        '<style>.d{display:none}@media (prefers-color-scheme: dark){.l{display:none}.d{display:inline}}</style>'
-        f'<image class="l" width="128" height="128" href="data:image/png;base64,{b64(small)}"/>'
-        f'<image class="d" width="128" height="128" href="data:image/png;base64,{b64(small_dark)}"/></svg>',
-        "utf-8")
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+        f'<image width="128" height="128" href="data:image/png;base64,{b64(small)}"/></svg>', "utf-8")
     print("완료:", ", ".join(p.name for p in sorted(A.glob("*.*"))))
 
 

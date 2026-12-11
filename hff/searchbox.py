@@ -14,7 +14,7 @@ CSS = """
 .sb input{box-sizing:border-box;width:100%;height:2.5rem;padding:0 2.3rem 0 .75rem;border-radius:.5rem;
   border:1px solid transparent;background:var(--st-secondary-background-color,#f0f2f6);
   color:var(--st-text-color,#31333f);font-size:1rem;outline:none}
-.sb input:focus{border-color:var(--st-primary-color,#e4572e)}
+.sb input:focus{border-color:var(--st-primary-color,#fa5200)}
 .sb .x{position:absolute;right:.55rem;top:50%;transform:translateY(-50%);width:1.35rem;height:1.35rem;
   border:none;border-radius:50%;background:#c9c4bf;color:#fff;font-size:.72rem;line-height:1;cursor:pointer;
   display:none;padding:0}
@@ -27,7 +27,7 @@ CSS = """
 .sb li{padding:.42rem .8rem;cursor:pointer;font-size:.95rem;color:var(--st-text-color,#31333f);white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
 .sb li.on,.sb li:hover{background:var(--st-secondary-background-color,#f4f1ee)}
-.sb li b{color:var(--st-primary-color,#e4572e);font-weight:700}
+.sb li b{color:var(--st-primary-color,#fa5200);font-weight:700}
 .sb .hint{padding:.3rem .8rem;font-size:.78rem;color:#9a938c}
 """
 
