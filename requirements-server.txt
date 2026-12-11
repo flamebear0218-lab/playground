@@ -1,0 +1,8 @@
+# 새 서버(FastAPI + React)용. Streamlit 사이트를 끄면 requirements.txt를 이 내용으로 바꾼다.
+fastapi>=0.120,<1
+uvicorn[standard]>=0.30
+authlib>=1.3
+httpx>=0.27
+itsdangerous>=2.1
+anthropic>=2.20,<3
+pytest>=8

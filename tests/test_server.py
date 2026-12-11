@@ -1,0 +1,214 @@
+"""정답지 시험: 새 서버(FastAPI) — 검색·상세·통합검색·AI(가짜, 비용 0원)·로그인 권한·관리 비밀번호."""
+import json
+import lzma
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import _p
+from hff import food
+from hff.store import LocalStore
+from server.config import Settings
+from server.data import FoodData, HffData, Vocab
+from server.main import Ctx, create_app
+
+
+class FakeAI:
+    """messages.create를 흉내 낸다. 부른 횟수를 센다."""
+
+    def __init__(self):
+        self.calls = 0
+        self.messages = self
+        self.beta = self
+
+    def create(self, **kw):
+        self.calls += 1
+        first = kw["messages"][0]["content"].split("\n")[1]
+        body = {"status": "answer", "answer": "시험 답", "used": [first.split(" ")[0], "E99"]}
+        return SimpleNamespace(stop_reason="end_turn", model=kw["model"],
+                               usage=SimpleNamespace(input_tokens=1000, output_tokens=100),
+                               content=[SimpleNamespace(type="text", text=json.dumps(body, ensure_ascii=False))])
+
+
+@pytest.fixture(scope="module")
+def data(tmp_path_factory):
+    import build_db
+    d = tmp_path_factory.mktemp("srv")
+    products = [
+        _p("P1", "장건강 올리고", raw="프로바이오틱스, 자일로올리고당 분말(제2009-80호)", company="가나다(주)"),
+        _p("P2", "최근 홍삼", date="20260101", raw="홍삼농축액", func="면역력 증진"),
+        _p("P3", "예전 홍삼", date="20100101", raw="홍삼농축액", company="가나다(주)"),
+    ]
+    recognized = [{"HF_FNCLTY_MTRAL_RCOGN_NO": "제2009-80호", "APLC_RAWMTRL_NM": "자일로올리고당",
+                   "FNCLTY_CN": "장 건강에 도움", "DAY_INTK_CN": "12 g", "BSSH_NM": "원료회사", "PRMS_DT": "20090101"}]
+    notified = [{"PRDCT_NM": "프로바이오틱스", "PRIMARY_FNCLTY": "유산균 증식", "DAY_INTK_LOWLIMIT": "100000000",
+                 "DAY_INTK_HIGHLIMIT": "10000000000", "INTK_UNIT": "CFU"},
+                {"PRDCT_NM": "홍삼", "PRIMARY_FNCLTY": "면역력 증진", "DAY_INTK_LOWLIMIT": "2.4",
+                 "DAY_INTK_HIGHLIMIT": "80", "INTK_UNIT": "mg"}]
+    build_db.build({"I0030": products, "I-0040": recognized, "I-0050": [], "I2710": notified, "I0960": []},
+                   d / "built.sqlite")
+    xz = d / "hff.sqlite.xz"
+    xz.write_bytes(lzma.compress((d / "built.sqlite").read_bytes()))
+    vocab = Vocab()
+    hff = HffData(xz, d / "hff.sqlite", vocab_store=vocab)
+    fdb = d / "food.sqlite"
+    con = sqlite3.connect(fdb)
+    food.create(con)
+    food.upsert_products(con, [{"PRDLST_REPORT_NO": "F1", "PRDLST_NM": "홍삼 캔디", "BSSH_NM": "과자회사",
+                                "PRDLST_DCNM": "캔디류", "PRMS_DT": "20250101"}])
+    con.commit()
+    con.close()
+    (d / "food.version").write_text("v1")
+    fd = FoodData(d / "food.version", fdb, vocab_store=vocab, download=False)
+    return hff, fd, d
+
+
+def make_client(data, ai=None, **settings) -> TestClient:
+    hff, fd, d = data
+    s = Settings(**settings)
+    store = LocalStore(d / f"store_{len(list(d.iterdir()))}")
+    ctx = Ctx(s, hff_data=hff, food_data=fd, store=store, ai_client=ai)
+    return TestClient(create_app(ctx=ctx))
+
+
+@pytest.fixture()
+def client(data):
+    return make_client(data)  # 로그인 설정 없음 → 누구나 (내 컴퓨터 시험 모드)
+
+
+def _search(client, table, *conds):
+    params = [x for f, q in conds for x in (("f", f), ("q", q))]
+    return client.get(f"/api/search/{table}", params=params)
+
+
+def test_search_returns_light_rows_newest_first(client):
+    r = _search(client, "products", ("원재료", "홍삼")).json()
+    assert r["status"] == "ok" and r["total"] == 2 and r["total_all"] == 3
+    assert [x["name"] for x in r["rows"]] == ["최근 홍삼", "예전 홍삼"]
+    assert set(r["rows"][0]) == {"_id", "name", "company", "shape", "category", "permit_date"}  # 목록 칸만
+    assert "홍삼" in r["words"]
+
+
+def test_search_rejects_unknown_field_and_table(client):
+    assert _search(client, "products", ("없는기준", "홍삼")).status_code == 400
+    assert _search(client, "nope", ("전체", "홍삼")).status_code == 404
+    assert _search(client, "products", ("전체", " , ")).json() == {"status": "empty"}
+
+
+def test_detail_links_product_to_recognized_and_notified(client):
+    rid = _search(client, "products", ("제품명", "장건강")).json()["rows"][0]["_id"]
+    d = client.get(f"/api/detail/products/{rid}").json()
+    assert not any(k.startswith("s_") or k == "search_text" for k in d["row"])  # 검색용 사본 칸은 안 보낸다
+    assert d["company_go"] == {"table": "products", "field": "업소명", "value": "가나다(주)"}
+    by_raw = {x["raw"]: x for x in d["raw_info"]}
+    assert by_raw["프로바이오틱스"]["go"] == {"table": "notified", "field": "원료명", "value": "프로바이오틱스"}
+    assert by_raw["프로바이오틱스"]["lines"][0]["intake"] == "100,000,000 ~ 10,000,000,000 CFU"
+    assert by_raw["자일로올리고당 분말(제2009-80호)"]["go"] == {"table": "recognized", "field": "인정번호",
+                                                         "value": "2009-80"}
+
+
+def test_detail_of_material_counts_products(client):
+    rid = _search(client, "recognized", ("인정번호", "2009-80")).json()["rows"][0]["_id"]
+    d = client.get(f"/api/detail/recognized/{rid}").json()
+    assert d["users"]["count"] == 1 and d["users"]["go"]["value"] == "2009-80"
+    nid = _search(client, "notified", ("원료명", "홍삼")).json()["rows"][0]["_id"]
+    n = client.get(f"/api/detail/notified/{nid}").json()
+    assert n["users"]["count"] == 2 and n["row"]["intake"] == "2.4 ~ 80 mg"
+    assert client.get("/api/detail/products/99999").status_code == 404
+
+
+def test_foods_search_and_home(client):
+    r = _search(client, "foods", ("전체", "홍삼")).json()
+    assert r["total"] == 1 and r["rows"][0]["name"] == "홍삼 캔디"
+    h = client.get("/api/home", params={"q": "홍삼"}).json()
+    assert {g["table"]: g["total"] for g in h["groups"]} == {"products": 2, "foods": 1, "notified": 1}
+    assert h["is_question"] is False
+
+
+def test_home_question_searches_extracted_terms(client):
+    h = client.get("/api/home", params={"q": "홍삼농축액 들어간 제품 알려줘"}).json()
+    assert h["is_question"] and h["search_q"] == "홍삼농축액"
+
+
+def test_export_csv_uses_screen_labels(client):
+    r = client.get("/api/export/notified", params={"f": "원료명", "q": "홍삼"})
+    text = r.content.decode("utf-8-sig")
+    assert text.splitlines()[0].startswith("원료명,1일 섭취량")   # 고시형 원료의 name은 '제품명'이 아니라 '원료명'
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+
+
+def test_vocab_and_meta(client):
+    m = client.get("/api/meta").json()
+    assert m["tabs"]["products"]["vocab"]["원재료"] == "p_raw" and "p_raw" in m["vocab"] and "home" in m["vocab"]
+    assert m["ai_on"] is False and m["food"]["status"] == "ready"
+    words = client.get("/api/vocab/home").json()
+    assert "홍삼농축액" in words and "프로바이오틱스" in words
+
+
+def test_ai_answer_cached_and_drops_unknown_evidence(data):
+    fake = FakeAI()
+    c = make_client(data, ai=fake)
+    a = c.post("/api/ai", json={"q": "홍삼 섭취량이 얼마야?"}).json()
+    assert a["status"] == "answer" and len(a["used"]) == 1   # 받지 않은 근거 번호(E99)는 버린다
+    assert "cost" not in a                                    # 비용 표시는 관리자에게만
+    b = c.post("/api/ai", json={"q": "홍삼  섭취량이 얼마야?"}).json()  # 띄어쓰기만 다른 같은 질문
+    assert b["cached"] and fake.calls == 1                     # 다시 묻지 않는다 (비용 0원)
+    d = c.post("/api/ai", json={"q": "홍삼 섭취량이 얼마야?", "detail": True}).json()
+    assert d["detail"] and fake.calls == 2 and d["detail_name"] == "Sonnet"
+
+
+def test_ai_daily_limit(data):
+    fake = FakeAI()
+    c = make_client(data, ai=fake, ai_daily_limit=1)
+    assert c.post("/api/ai", json={"q": "홍삼 뭐야?"}).json()["status"] == "answer"
+    assert c.post("/api/ai", json={"q": "프로바이오틱스 뭐야?"}).json()["status"] == "limit"
+    assert fake.calls == 1
+
+
+def test_ai_off_without_key(client):
+    assert client.post("/api/ai", json={"q": "홍삼 뭐야?"}).status_code == 503
+
+
+def test_login_required_when_google_login_on(data):
+    c = make_client(data, google_client_id="x", google_client_secret="y")
+    me = c.get("/api/me").json()
+    assert me["auth_on"] and not me["logged_in"]
+    assert _search(c, "products", ("전체", "홍삼")).status_code == 401
+    assert c.get("/api/stats").status_code == 401
+
+
+def test_not_allowed_user_is_denied_and_can_request(data):
+    c = make_client(data, dev_user="guest@x.com", admins=["boss@x.com"])
+    assert c.get("/api/me").json()["role"] is None
+    assert _search(c, "products", ("전체", "홍삼")).status_code == 403
+    assert c.post("/api/access-request").json() == {"ok": True}
+
+
+def test_admin_needs_password_then_manages_users(data):
+    c = make_client(data, dev_user="boss@x.com", admins=["boss@x.com"], admin_password="pw")
+    assert c.get("/api/admin/users").status_code == 423          # 비밀번호 확인 전
+    assert c.post("/api/admin/unlock", json={"password": "틀림"}).status_code == 400
+    assert c.post("/api/admin/unlock", json={"password": "pw"}).status_code == 200
+    assert c.post("/api/admin/users", json={"email": "Mate@X.com", "role": "user", "memo": "품질팀"}).json()["ok"]
+    users = c.get("/api/admin/users").json()["users"]
+    assert [u["email"] for u in users] == ["mate@x.com"]
+    assert c.post("/api/admin/users", json={"email": "이메일아님", "role": "user"}).status_code == 400
+
+
+def test_user_cannot_open_admin(data):
+    hff, fd, d = data
+    store = LocalStore(d / "store_user")
+    from hff import access
+    access.add_user(store, "mate@x.com", "user", "", by="boss@x.com")
+    ctx = Ctx(Settings(dev_user="mate@x.com", admin_password="pw"), hff_data=hff, food_data=fd, store=store)
+    c = TestClient(create_app(ctx=ctx))
+    assert c.get("/api/me").json()["role"] == "user"
+    assert _search(c, "products", ("전체", "홍삼")).status_code == 200
+    assert c.post("/api/admin/unlock", json={"password": "pw"}).status_code == 403
+    assert c.get("/api/admin/users").status_code == 403
+
+
+def test_unknown_api_path_is_404_not_page(client):
+    assert client.get("/api/없는주소").status_code == 404

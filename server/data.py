@@ -1,0 +1,187 @@
+"""데이터: 검색 파일(SQLite)을 열어 두고, 일반식품 파일을 뒤에서 받고, 자동완성 목록을 만든다.
+
+- 건강기능식품: 저장소의 data/hff.sqlite.xz를 풀어 쓴다. 내용 지문(판)이 바뀌면 다시 풀고 색인도 새로 만든다.
+- 일반식품(109만 건): GitHub Release의 압축 파일을 처음 한 번 받아 둔다. 받는 동안 다른 메뉴는 그대로 쓸 수 있다.
+- 연결은 일하는 줄(스레드)마다 따로 만든다. 여러 사람이 동시에 찾아도 서로 엉키지 않게.
+"""
+from __future__ import annotations
+
+import collections
+import json
+import pathlib
+import sqlite3
+import threading
+import time
+
+from hff import food, vocab
+from hff.links import NotifiedIndex, RecogIndex
+from hff.search import DB, DB_XZ, data_version, open_db
+
+
+def _connect(path: pathlib.Path) -> sqlite3.Connection:
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+class Vocab:
+    """자동완성 목록: 이름 → (판, JSON 글자). 브라우저는 /api/vocab/이름?v=판 으로 한 번만 받아 그 안에서 거른다."""
+
+    def __init__(self):
+        self.lists: dict[str, tuple[str, bytes]] = {}
+
+    def put(self, name: str, version: str, words: list[str]) -> None:
+        self.lists[name] = (version[:12], json.dumps(words, ensure_ascii=False, separators=(",", ":")).encode())
+
+    def versions(self) -> dict[str, str]:
+        return {k: v for k, (v, _) in self.lists.items()}
+
+
+class HffData:
+    """건강기능식품 검색 파일."""
+
+    CHECK_EVERY = 600  # 10분마다 파일이 바뀌었는지 본다
+
+    def __init__(self, xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB, vocab_store: Vocab | None = None,
+                 build_vocab: bool = True):
+        self.xz_path, self.db_path = xz_path, db_path
+        self.vocab = vocab_store or Vocab()
+        self.build_vocab = build_vocab
+        self.version = ""
+        self.idx: RecogIndex | None = None
+        self.nidx: NotifiedIndex | None = None
+        self.raw_words: list[str] = []      # 원재료 이름 (AI가 질문에서 찾을 말 뽑을 때)
+        self.names: list[str] = []          # 고시형 원료 이름
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._checked = 0.0
+        self.refresh(force=True)
+
+    def refresh(self, force: bool = False) -> None:
+        if not force and time.time() - self._checked < self.CHECK_EVERY:
+            return
+        with self._lock:
+            self._checked = time.time()
+            ver = data_version(self.xz_path)
+            if ver == self.version:
+                return
+            con = open_db(self.xz_path, self.db_path)  # 새 판이면 여기서 다시 푼다
+            idx, nidx = RecogIndex(con), NotifiedIndex(con)
+            raw = vocab.terms_from(x for r in con.execute(
+                "SELECT raw_materials, indiv_raw, etc_raw, cap_raw FROM products") for x in r)
+            names = vocab.distinct(r[0] for r in con.execute("SELECT name FROM notified"))
+            self.idx, self.nidx, self.raw_words, self.names = idx, nidx, raw, names
+            if self.build_vocab:
+                self._write_vocab(con, ver, raw, names)
+            con.close()
+            self.version = ver
+
+    def _write_vocab(self, con, ver: str, raw: list[str], names: list[str]) -> None:
+        q = lambda sql: (r[0] for r in con.execute(sql))  # noqa: E731
+        cats = vocab.distinct(q("SELECT category FROM products"))
+        shapes = vocab.distinct(q("SELECT shape FROM products"))
+        comps = vocab.distinct(q("SELECT company FROM products"))
+        rnames = vocab.distinct(r[0] for t in ("recognized", "individual")
+                                for r in con.execute(f"SELECT raw_name FROM {t}"))
+        put = lambda n, w: self.vocab.put(n, ver, w)  # noqa: E731
+        put("p_raw", raw), put("p_cat", cats), put("p_shape", shapes), put("p_company", comps)
+        put("p_all", vocab.merge(raw, cats)), put("n_name", names), put("r_name", rnames)
+
+    def con(self) -> sqlite3.Connection:
+        """이 일하는 줄(스레드)의 연결. 판이 바뀌었으면 새로 연다."""
+        self.refresh()
+        c = getattr(self._local, "con", None)
+        if c is None or getattr(self._local, "ver", None) != self.version:
+            c = _connect(self.db_path)
+            self._local.con, self._local.ver = c, self.version
+        return c
+
+    def built_at(self) -> str:
+        try:
+            return self.con().execute("SELECT v FROM meta WHERE k='built_at'").fetchone()[0]
+        except Exception:  # noqa: BLE001 (예전 파일에는 기록이 없다)
+            return "-"
+
+
+class FoodData:
+    """일반식품 검색 파일. 없거나 판이 다르면 뒤에서 받는다 (1~2분)."""
+
+    def __init__(self, version_file: pathlib.Path = food.VERSION_FILE, db_path: pathlib.Path = food.DB,
+                 vocab_store: Vocab | None = None, download: bool = True):
+        self.version_file, self.db_path = version_file, db_path
+        self.vocab = vocab_store or Vocab()
+        self.version = version_file.read_text().strip() if version_file.exists() else ""
+        self.progress, self.error, self.ready = 0.0, "", False
+        self.raw_top: list[str] = []
+        self._local = threading.local()
+        if not self.version:
+            return
+        if download:
+            threading.Thread(target=self._run, daemon=True).start()
+        else:
+            self._run()
+
+    def status(self) -> str:
+        if self.ready:
+            return "ready"
+        if self.error:
+            return "error"
+        return "loading" if self.version else "missing"
+
+    def _run(self) -> None:
+        try:
+            if self.db_path == food.DB:  # 실제 서버: 받아 둔 판이 최신이 아니면 받는다 (시험에서는 만든 파일 그대로)
+                have = food.LOCAL_VERSION.read_text().strip() if food.LOCAL_VERSION.exists() else ""
+                if not self.db_path.exists() or have != self.version:
+                    food.download_db(self.version, progress=lambda x: setattr(self, "progress", x))
+            _connect(self.db_path).execute("SELECT 1 FROM foods LIMIT 1")
+            self.ready = True
+        except Exception as e:  # noqa: BLE001
+            self.error = f"{type(e).__name__}: {e}"
+            return
+        try:  # 자동완성 목록 (몇 초~수십 초. 그동안은 추천 없이 검색만)
+            c = _connect(self.db_path)
+            raw = vocab.terms_from((r[0] for r in c.execute("SELECT raw FROM foods")), min_count=10)
+            types = vocab.distinct(r[0] for r in c.execute("SELECT food_type FROM foods"))
+            comps = vocab.distinct((r[0] for r in c.execute("SELECT company FROM foods")), min_count=5)
+            v = self.version
+            self.vocab.put("f_raw", v, raw), self.vocab.put("f_type", v, types)
+            self.vocab.put("f_company", v, comps), self.vocab.put("f_all", v, vocab.merge(raw, types))
+            self.raw_top = raw[:6000]
+            c.close()
+        except Exception:  # noqa: BLE001 (추천이 없어도 검색은 된다)
+            pass
+
+    def con(self) -> sqlite3.Connection | None:
+        if not self.ready:
+            return None
+        c = getattr(self._local, "con", None)
+        if c is None:
+            c = _connect(self.db_path)
+            self._local.con = c
+        return c
+
+    def updated_through(self) -> str | None:
+        c = self.con()
+        return food.get_meta(c, "updated_through") if c is not None else None
+
+
+class LRU:
+    """최근에 쓴 것만 몇 개 저장해 두는 작은 보관함 (같은 검색을 다시 하지 않게)."""
+
+    def __init__(self, size: int):
+        self.size, self.d, self.lock = size, collections.OrderedDict(), threading.Lock()
+
+    def get(self, key):
+        with self.lock:
+            if key in self.d:
+                self.d.move_to_end(key)
+                return self.d[key]
+        return None
+
+    def put(self, key, value) -> None:
+        with self.lock:
+            self.d[key] = value
+            self.d.move_to_end(key)
+            while len(self.d) > self.size:
+                self.d.popitem(last=False)

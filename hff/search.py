@@ -189,7 +189,8 @@ def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]
     params = base_p + [p for _, ps in parts for p in ps]
     w = " WHERE " + " AND ".join(where)
     total = con.execute(f"SELECT COUNT(*) FROM {table}{w}", params).fetchone()[0]
-    rows = [dict(r) for r in con.execute(f"SELECT * FROM {table}{w}{_order(table)} LIMIT ?", params + [limit])]
+    rows = [dict(r) for r in con.execute(f"SELECT rowid AS _id, * FROM {table}{w}{_order(table)} LIMIT ?",
+                                         params + [limit])]
     res = Result(total, rows, terms=terms)
 
     # 모든 단어가 맞는 결과가 적으면: 단어 절반 이상(최소 2개) 맞는 것을 더 찾는다
@@ -199,7 +200,7 @@ def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]
         score = " + ".join(s for s, _ in parts)
         s_params = [p for _, ps in parts for p in ps]
         pw = " AND ".join(base + [f"({score}) >= ?", f"({score}) < ?"])
-        sql = (f"SELECT *, ({score}) AS _matched FROM {table} WHERE {pw}"
+        sql = (f"SELECT rowid AS _id, *, ({score}) AS _matched FROM {table} WHERE {pw}"
                f" ORDER BY _matched DESC, {_order(table)[10:]} LIMIT ?")
         p = s_params + base_p + s_params + [need] + s_params + [n] + [limit]
         res.partial = [dict(r) for r in con.execute(sql, p)]
