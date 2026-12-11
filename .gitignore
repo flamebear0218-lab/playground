@@ -240,3 +240,4 @@ data/local_store/
 
 # AI 답 보관함 (서버에서 생기는 파일)
 data/ai_cache.sqlite
+data/law.sqlite*

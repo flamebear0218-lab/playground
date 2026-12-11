@@ -55,6 +55,7 @@ class Settings:
     ai_daily_limit: int = 0           # 0 = 무제한 (사용자 결정). 다시 걸려면 .env에 숫자
     ai_detail_daily_limit: int = 0
     ai_detail_model: str = "claude-sonnet-5-5"
+    law_oc: str = ""                  # 법제처 Open API 인증값 (있으면 법령 자료를 하루 한 번 모은다)
 
     @property
     def auth_on(self) -> bool:
@@ -84,4 +85,5 @@ class Settings:
             ai_daily_limit=_int("AI_DAILY_LIMIT", 0),
             ai_detail_daily_limit=_int("AI_DETAIL_DAILY_LIMIT", 0),
             ai_detail_model=e("AI_DETAIL_MODEL", "claude-sonnet-5-5"),
+            law_oc=e("LAW_OC", ""),
         )

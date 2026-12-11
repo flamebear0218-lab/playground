@@ -14,3 +14,4 @@ static
 *.png
 !assets/*.png
 data/ai_cache.sqlite
+data/law.sqlite*

@@ -70,6 +70,12 @@ def stats(request: Request, user: User = Depends(current_user)):
     }
 
 
+@router.get("/law/status")
+def law_status(request: Request):
+    """법령 자료 수집 상태: 로그인 없이 (공개 법령의 건수·마지막 실행·응답 모양만. 비밀값 없음)."""
+    return _ctx(request).law.status()
+
+
 @router.get("/vocab/{name}")
 def get_vocab(name: str, request: Request, user: User = Depends(current_user)):
     ctx = _ctx(request)

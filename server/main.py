@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from hff import ai, theme, vocab
+from hff import ai, law, theme, vocab
 from hff.search import WORK
 from hff.store import GitHubStore, LocalStore
 from server import api, auth
@@ -49,7 +49,7 @@ class Ctx:
     """서버가 켜져 있는 동안 계속 쓰는 것들 (데이터·설정 저장소·AI·보관함)."""
 
     def __init__(self, settings: Settings, hff_data: HffData | None = None, food_data: FoodData | None = None,
-                 store=None, ai_client=None, ai_cache: AiCache | None = None):
+                 store=None, ai_client=None, ai_cache: AiCache | None = None, law_runner: law.Runner | None = None):
         self.settings = settings
         self.vocab = Vocab()
         self.hff = hff_data or HffData(vocab_store=self.vocab)
@@ -65,6 +65,7 @@ class Ctx:
         self.detail_limiter = ai.DailyLimit(settings.ai_detail_daily_limit)
         self.ai_cache = ai_cache or AiCache(WORK / "ai_cache.sqlite")  # AI 답 7일 보관 (파일)
         self.search_cache = LRU(200)
+        self.law = law_runner or law.Runner(WORK / "law.sqlite", settings.law_oc)  # 법령 자료 (LAW_OC 있을 때만 모음)
         self._totals: dict = {}
         self._home_vocab: tuple | None = None
         from hff import access
@@ -135,6 +136,8 @@ def create_app(settings: Settings | None = None, ctx: Ctx | None = None) -> Fast
     settings = settings or (ctx.settings if ctx else Settings.from_env())
     app = FastAPI(title="FromSON", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.ctx = ctx or Ctx(settings)
+    if ctx is None:
+        app.state.ctx.law.start()  # 뒤에서 하루 한 번 법령 자료 모으기 (시험에서는 켜지 않음)
     secret = settings.session_secret or secrets.token_urlsafe(32)  # 없으면 켤 때마다 새로 (재시작하면 다시 로그인)
     app.add_middleware(SessionMiddleware, secret_key=secret, session_cookie="fromson",
                        max_age=14 * 24 * 3600, same_site="lax", https_only=settings.secure_cookie)
