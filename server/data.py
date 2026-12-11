@@ -185,3 +185,45 @@ class LRU:
             self.d.move_to_end(key)
             while len(self.d) > self.size:
                 self.d.popitem(last=False)
+
+
+class AiCache:
+    """AI 답 보관함: 파일(SQLite)에 7일 동안 둔다. 서버를 다시 켜도(코드 업데이트 등) 남아서, 같은 질문은 계속 0원.
+    열쇠에 데이터 판이 들어 있어서, 데이터가 바뀌면 옛 답은 저절로 안 쓰인다 (바뀐 자료로 다시 답한다)."""
+
+    TTL = 7 * 24 * 3600
+    MAX = 5000  # 이보다 많아지면 오래된 것부터 지운다
+
+    def __init__(self, path: pathlib.Path | str):
+        self.lock = threading.Lock()
+        try:
+            pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
+            self.con = sqlite3.connect(str(path), check_same_thread=False)
+            self.con.execute("CREATE TABLE IF NOT EXISTS ai (k TEXT PRIMARY KEY, at REAL, v TEXT)")
+        except sqlite3.Error:  # 파일을 못 쓰는 곳이면 메모리에만 (서버를 다시 켜면 사라짐)
+            self.con = sqlite3.connect(":memory:", check_same_thread=False)
+            self.con.execute("CREATE TABLE ai (k TEXT PRIMARY KEY, at REAL, v TEXT)")
+
+    @staticmethod
+    def _key(key) -> str:
+        return json.dumps(list(key), ensure_ascii=False)
+
+    def get(self, key):
+        from hff import ai
+        with self.lock:
+            row = self.con.execute("SELECT at, v FROM ai WHERE k = ?", (self._key(key),)).fetchone()
+        if row is None or time.time() - row[0] > self.TTL:
+            return None
+        d = json.loads(row[1])
+        d["used"] = [ai.Evidence(**e) for e in d.get("used", [])]
+        d["tokens"] = tuple(d.get("tokens", (0, 0)))
+        return ai.Answer(**d)
+
+    def put(self, key, ans) -> None:
+        import dataclasses
+        v = json.dumps(dataclasses.asdict(ans), ensure_ascii=False)
+        with self.lock:
+            self.con.execute("INSERT OR REPLACE INTO ai (k, at, v) VALUES (?, ?, ?)", (self._key(key), time.time(), v))
+            self.con.execute("DELETE FROM ai WHERE at < ?", (time.time() - self.TTL,))
+            self.con.execute("DELETE FROM ai WHERE k NOT IN (SELECT k FROM ai ORDER BY at DESC LIMIT ?)", (self.MAX,))
+            self.con.commit()

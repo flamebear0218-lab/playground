@@ -243,3 +243,6 @@ static/*.tmp
 
 # 서버에만 있는 파일
 .branch
+
+# AI 답 보관함 (서버에서 생기는 파일)
+data/ai_cache.sqlite

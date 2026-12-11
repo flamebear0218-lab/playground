@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import csv
 import io
-import time
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -18,7 +17,6 @@ from server import views
 from server.auth import User, admin_user, current_user
 
 router = APIRouter(prefix="/api")
-AI_TTL = 7 * 24 * 3600  # 같은 질문은 7일 동안 저장해 둔 답을 다시 쓴다
 
 
 def _ctx(request: Request):
@@ -300,16 +298,16 @@ def ask_ai(body: AskBody, request: Request, user: User = Depends(current_user)):
     model = ctx.detail_model() if body.detail else ai.MODEL
     limiter = ctx.detail_limiter if body.detail else ctx.limiter
     key = (ctx.hff.version, ctx.food.version, vocab.normalize(q), model)
-    hit = ctx.ai_saved.get(key)
-    cached = bool(hit and time.time() - hit[0] < AI_TTL)
+    hit = ctx.ai_cache.get(key)  # 7일 동안 저장해 둔 답 (서버를 다시 켜도 남음)
+    cached = hit is not None
     if cached:
-        ans = hit[1]
+        ans = hit
     else:
         terms = question_terms(ctx, q)
         evidence = ai.gather(ctx.hff.con(), ctx.food.con(), terms)
         ans = ai.ask(client, q, evidence, terms, limiter, detail=body.detail, model=model)
         if ans.status in ("answer", "not_in_data", "unclear", "not_found"):
-            ctx.ai_saved.put(key, (time.time(), ans))
+            ctx.ai_cache.put(key, ans)
     out = {
         "status": ans.status, "text": ans.text, "note": ai.STATUSES.get(ans.status, ""),
         "used": [{"kind": e.kind, "title": e.title, "go": _go(e.table, e.field, e.value)} for e in ans.used],

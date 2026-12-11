@@ -14,3 +14,4 @@ static
 .streamlit
 *.png
 !assets/*.png
+data/ai_cache.sqlite

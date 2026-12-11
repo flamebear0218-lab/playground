@@ -11,7 +11,7 @@ from conftest import _p
 from hff import food
 from hff.store import LocalStore
 from server.config import Settings
-from server.data import FoodData, HffData, Vocab
+from server.data import AiCache, FoodData, HffData, Vocab
 from server.main import Ctx, create_app
 
 
@@ -65,11 +65,13 @@ def data(tmp_path_factory):
     return hff, fd, d
 
 
-def make_client(data, ai=None, **settings) -> TestClient:
+def make_client(data, ai=None, ai_cache_path=None, **settings) -> TestClient:
     hff, fd, d = data
     s = Settings(**settings)
-    store = LocalStore(d / f"store_{len(list(d.iterdir()))}")
-    ctx = Ctx(s, hff_data=hff, food_data=fd, store=store, ai_client=ai)
+    n = len(list(d.iterdir()))
+    store = LocalStore(d / f"store_{n}")
+    cache = AiCache(ai_cache_path or d / f"ai_{n}.sqlite")  # 시험마다 새 AI 답 보관함
+    ctx = Ctx(s, hff_data=hff, food_data=fd, store=store, ai_client=ai, ai_cache=cache)
     return TestClient(create_app(ctx=ctx))
 
 
@@ -202,7 +204,8 @@ def test_user_cannot_open_admin(data):
     store = LocalStore(d / "store_user")
     from hff import access
     access.add_user(store, "mate@x.com", "user", "", by="boss@x.com")
-    ctx = Ctx(Settings(dev_user="mate@x.com", admin_password="pw"), hff_data=hff, food_data=fd, store=store)
+    ctx = Ctx(Settings(dev_user="mate@x.com", admin_password="pw"), hff_data=hff, food_data=fd, store=store,
+              ai_cache=AiCache(d / "ai_user.sqlite"))
     c = TestClient(create_app(ctx=ctx))
     assert c.get("/api/me").json()["role"] == "user"
     assert _search(c, "products", ("전체", "홍삼")).status_code == 200
@@ -225,3 +228,27 @@ def test_ai_unlimited_by_default(data):
     c = make_client(data, ai=fake)
     answers = [c.post("/api/ai", json={"q": f"홍삼 {i}번째 질문 뭐야?"}).json() for i in range(3)]
     assert all(a["status"] == "answer" and a["left"] is None for a in answers) and fake.calls == 3
+
+
+def test_ai_answers_survive_server_restart(data, tmp_path):
+    """AI 답은 파일에 보관 → 서버를 다시 켜도(코드 업데이트) 같은 질문은 다시 묻지 않는다 (비용 0원)."""
+    path = tmp_path / "ai_cache.sqlite"
+    first = FakeAI()
+    a = make_client(data, ai=first, ai_cache_path=path).post("/api/ai", json={"q": "홍삼 섭취량이 얼마야?"}).json()
+    second = FakeAI()  # 다시 켠 서버
+    b = make_client(data, ai=second, ai_cache_path=path).post("/api/ai", json={"q": "홍삼 섭취량이 얼마야?"}).json()
+    assert first.calls == 1 and second.calls == 0 and b["cached"]
+    assert b["text"] == a["text"] and b["used"] == a["used"]          # 근거까지 그대로 되살아난다
+
+
+def test_ai_cache_expires_and_skips_errors(tmp_path):
+    from hff import ai as hai
+    c = AiCache(tmp_path / "c.sqlite")
+    ans = hai.Answer("answer", "답", used=[hai.Evidence("E1", "종류", "notified", "원료명", "홍삼", "홍삼", "글")],
+                     tokens=(10, 2))
+    c.put(("v", "f", "q", "m"), ans)
+    got = c.get(("v", "f", "q", "m"))
+    assert got == ans and got.used[0].value == "홍삼"
+    assert c.get(("v2", "f", "q", "m")) is None                       # 데이터 판이 바뀌면 옛 답은 안 쓴다
+    c.TTL = -1
+    assert c.get(("v", "f", "q", "m")) is None                        # 7일이 지나면 안 쓴다

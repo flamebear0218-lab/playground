@@ -19,7 +19,7 @@ from hff.search import WORK
 from hff.store import GitHubStore, LocalStore
 from server import api, auth
 from server.config import ROOT, Settings
-from server.data import LRU, FoodData, HffData, Vocab
+from server.data import LRU, AiCache, FoodData, HffData, Vocab
 
 DIST = ROOT / "web" / "dist"
 
@@ -49,7 +49,7 @@ class Ctx:
     """서버가 켜져 있는 동안 계속 쓰는 것들 (데이터·설정 저장소·AI·보관함)."""
 
     def __init__(self, settings: Settings, hff_data: HffData | None = None, food_data: FoodData | None = None,
-                 store=None, ai_client=None):
+                 store=None, ai_client=None, ai_cache: AiCache | None = None):
         self.settings = settings
         self.vocab = Vocab()
         self.hff = hff_data or HffData(vocab_store=self.vocab)
@@ -63,7 +63,7 @@ class Ctx:
         self._ai_client = ai_client
         self.limiter = ai.DailyLimit(settings.ai_daily_limit)
         self.detail_limiter = ai.DailyLimit(settings.ai_detail_daily_limit)
-        self.ai_saved = LRU(500)
+        self.ai_cache = ai_cache or AiCache(WORK / "ai_cache.sqlite")  # AI 답 7일 보관 (파일)
         self.search_cache = LRU(200)
         self._totals: dict = {}
         self._home_vocab: tuple | None = None

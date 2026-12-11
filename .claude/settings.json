@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_report.py\"",
+            "timeout": 20,
+            "statusMessage": "답 끝 점검 칸 확인 중…"
+          }
+        ]
+      }
+    ]
+  }
+}
