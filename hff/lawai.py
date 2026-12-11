@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from hff import ai
 from hff.lawindex import KIND_NAME
@@ -24,7 +25,8 @@ SYSTEM = """너는 한국 식품 관련 법령·고시·유권해석을 찾아 �
 - 자료의 위계: 법률 > 시행령 > 시행규칙 > 고시 > 법령해석·유권해석·안내서. 내용이 서로 다르면 위의 것을 따르고 그 사실을 밝힌다.
 - 법령해석·유권해석·안내서를 근거로 쓸 때는 "(○○년 해석 기준)"처럼 날짜가 있으면 함께 쓴다. 이후 바뀌었을 수 있다.
 - 조건에 따라 답이 달라지면 조건을 나눠 쓴다.
-- 답에 쓴 자료 번호(L1, L2 …)를 중요한 순서로 최대 6개 used에 넣는다.
+- 답에 쓴 자료 번호(L1, L2 …)를 중요한 순서로 최대 6개 used에 넣는다. 답 글(answer) 안에는 L번호를 쓰지 말고
+  법령·고시 이름과 조문(예: 식품위생법 시행규칙 제45조)으로 쓴다.
 - 답은 3~10문장 또는 짧은 목록. 인사말·맺음말·면책 문구는 쓰지 않는다(화면에 따로 나온다).
 {detail}
 
@@ -44,6 +46,20 @@ def _cut(text: str, n: int = SNIPPET) -> str:
 def _date(d: str) -> str:
     d = "".join(ch for ch in (d or "") if ch.isdigit())
     return f"{d[:4]}.{d[4:6]}.{d[6:8]}" if len(d) >= 8 else ""
+
+
+_LNUM = re.compile(r"\bL\d+\b")
+
+
+def clean_refs(text: str) -> str:
+    """답 글에 남은 내부 근거 번호(L1 등)를 지운다. 괄호 안의 조문 이름은 남긴다: '(L1, 시행규칙 제5조)' → '(시행규칙 제5조)'."""
+    def paren(m: re.Match) -> str:
+        inner = _LNUM.sub("", m.group(1))
+        inner = re.sub(r"^[\s,·]+|[\s,·]+$", "", re.sub(r"\s*[,·]\s*(?=[,·]|$)", "", inner))
+        return f"({inner})" if inner else ""
+    text = re.sub(r"\(([^()]*\bL\d+\b[^()]*)\)", paren, text or "")
+    text = re.sub(r"\bL\d+(?:\s*[,·]\s*L\d+)*\b[,·]?\s*", "", text)
+    return re.sub(r"\s+([.,)])", r"\1", re.sub(r" {2,}", " ", text)).strip()
 
 
 def evidence(hits: list[dict]) -> list[dict]:
@@ -97,6 +113,6 @@ def ask(client, question: str, hits: list[dict], terms: list[str], limiter: ai.D
     used = [{k: v for k, v in by_id[i].items() if k != "text"} for i in dict.fromkeys(out.get("used", []))
             if i in by_id][:6]
     status = out.get("status") if out.get("status") in ai.STATUSES else "unclear"
-    answer = (out.get("answer") or "").strip() or ai.STATUSES.get(status, "")
+    answer = clean_refs(out.get("answer") or "") or ai.STATUSES.get(status, "")
     return {**base, "status": status, "text": answer, "used": used, "tokens": tokens,
             "model": getattr(resp, "model", model) or model}

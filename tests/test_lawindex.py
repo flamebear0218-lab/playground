@@ -67,3 +67,12 @@ def test_runner_builds_index_and_scores_eval(tmp_path):
     assert st["index"]["index"]["chunks"] > 5
     assert st["index"]["eval"]["score"] == "1/2"
     assert st["index"]["eval"]["rows"][0]["top"][0].startswith("[")
+
+
+def test_answer_text_drops_internal_source_numbers_but_keeps_article_names():
+    # 실제 AI 답에 '(L12)', '(L1, 시행규칙 [별표 2] 가목)'이 그대로 나왔던 문제 (2026-12)
+    from hff.lawai import clean_refs
+    assert clean_refs("안 됩니다(L1). 다만") == "안 됩니다. 다만"
+    assert clean_refs("표시합니다(L1, 시행규칙 [별표 2] 가목).") == "표시합니다(시행규칙 [별표 2] 가목)."
+    assert clean_refs("심의 대상입니다(L5, L12). 또한 L3·L4 참고") == "심의 대상입니다. 또한 참고"
+    assert clean_refs("제1조(목적) Lab (2024년 해석 기준)") == "제1조(목적) Lab (2024년 해석 기준)"

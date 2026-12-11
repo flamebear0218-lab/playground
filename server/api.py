@@ -369,7 +369,7 @@ def law_ask(body: AskBody, request: Request, user: User = Depends(current_user))
         ans = lawai.ask(client, q, hits, terms, limiter, detail=body.detail, model=model)
         if ans["status"] in ("answer", "not_in_data", "unclear", "not_found"):
             ctx.ai_cache.put_raw(key, ans)
-    out = {"status": ans["status"], "text": ans["text"], "note": ai.STATUSES.get(ans["status"], ""),
+    out = {"status": ans["status"], "text": lawai.clean_refs(ans["text"]), "note": ai.STATUSES.get(ans["status"], ""),
            "used": ans["used"], "terms": ans["terms"], "cached": cached, "left": limiter.left(), "detail": body.detail,
            "detail_name": "Opus" if "opus" in ctx.detail_model() else "Sonnet"}
     tokens = tuple(ans.get("tokens") or (0, 0))
