@@ -46,6 +46,14 @@ class FakeApi(law.Api):
     def __init__(self, routes: dict, fail: set = frozenset()):
         super().__init__("SECRETOC", http=object(), pause=0)
         self.routes, self.fail, self.log = routes, fail, []
+        self.files: dict = {}
+
+    def download(self, url):
+        self.log.append(("download", url))
+        self.calls += 1
+        if url in self.fail:
+            raise law.LawError("연결 실패")
+        return self.files.get(url, b"GIF89a")
 
     def get(self, service, **params):
         key = (service, params.get("target"), str(params.get("ID") or params.get("MST") or params.get("query") or ""))
@@ -255,3 +263,23 @@ def test_status_endpoint_is_public(tmp_path):
     c = TestClient(create_app(s, ctx=ctx))
     r = c.get("/api/law/status")
     assert r.status_code == 200 and r.json()["configured"] is False
+
+
+def test_files_stage_extracts_text_once_and_retries_errors(tmp_path):
+    from test_docfile import hwpx
+    p = tmp_path / "law.sqlite"
+    hwp_link, gif_link = "https://www.law.go.kr/LSW/flDownload.do?flSeq=9", "https://www.law.go.kr/LSW/flDownload.do?flSeq=8"
+    api = FakeApi(routes(), fail={gif_link})
+    api.files = {hwp_link: hwpx(["고시 전문 내용"])}
+    law.Runner(p, "x", api=api).run_once()
+    st = law.Runner(p, "x").status()
+    assert st["files"] == {"hwpx:ok": 1, "?:error": 1}
+    con = law.connect(p)
+    assert con.execute("SELECT text FROM files WHERE link=?", (hwp_link,)).fetchone()[0].startswith("고시 전문 내용")
+    # 별표는 글이 이미 있어서 파일을 받지 않는다
+    assert not any("flSeq=1" == k[1][-7:] for k in api.log if k[0] == "download")
+
+    api2 = FakeApi(routes())  # 다음 실행: 성공한 것은 건너뛰고 실패한 것만 다시
+    law.Runner(p, "x", api=api2).run_once()
+    assert [k[1] for k in api2.log if k[0] == "download"] == [gif_link]
+    assert law.Runner(p, "x").status()["files"] == {"hwpx:ok": 1, "image:skip": 1}

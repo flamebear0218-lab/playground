@@ -28,7 +28,8 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "5"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "3"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+REV = "4"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+MAX_FILE = 40_000_000  # 파일 하나 40MB까지
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례"}
 
@@ -293,6 +294,7 @@ def shape(obj, depth: int = 0):
 class Api:
     def __init__(self, oc: str, http=None, pause: float = 0.25):
         self.oc, self.pause = oc, pause
+        self.file_pause = 1.0 if pause else 0
         self._http = http
         self.calls = 0
         self.samples: dict[str, object] = {}   # 종류별 첫 응답 (모양 확인용)
@@ -341,6 +343,27 @@ class Api:
             return j
         raise last or LawError("알 수 없는 오류")
 
+    def download(self, url: str) -> bytes:
+        """첨부·별표 파일 받기 (OC 필요 없음). 법제처는 빨리 연달아 받으면 끊어서 1초씩 쉰다."""
+        last = None
+        for attempt in range(3):
+            time.sleep(self.file_pause)
+            self.calls += 1
+            try:
+                r = self.http().get(url)
+            except Exception as e:  # noqa: BLE001
+                last = LawError(f"연결 실패: {type(e).__name__}")
+                time.sleep(5 * 2 ** attempt)
+                continue
+            if r.status_code >= 500:
+                last = LawError(f"법제처 서버 오류 {r.status_code}")
+                time.sleep(5 * 2 ** attempt)
+                continue
+            if len(r.content) > MAX_FILE:
+                raise LawError(f"파일이 너무 큼 ({len(r.content) // 1_000_000}MB)")
+            return r.content
+        raise last or LawError("알 수 없는 오류")
+
     def pages(self, target: str, **params):
         """목록 전체 (100건씩 넘겨 가며)."""
         for page in range(1, MAX_PAGES + 1):
@@ -362,6 +385,8 @@ CREATE TABLE IF NOT EXISTS links (src TEXT, article TEXT, dkind TEXT, title TEXT
 CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, started REAL, finished REAL, ok INTEGER,
   error TEXT, stats TEXT);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS files (link TEXT PRIMARY KEY, kind TEXT, status TEXT, size INTEGER, text TEXT,
+  note TEXT, ver TEXT, at REAL);
 """
 
 
@@ -496,12 +521,37 @@ class Collector:
         self.stats["법제처 해석례 목록"] = len(rows)
         self._all("expc", rows)
 
+    def files(self) -> None:
+        """첨부파일·글 없는 별표의 파일을 받아 글자를 뽑는다 (PDF·한글·워드). 이미 뽑은 것은 건너뛴다."""
+        from hff import docfile
+        links = [r[0] for r in self.con.execute(
+            "SELECT DISTINCT link FROM units WHERE link != '' AND (part = '첨부' OR text = '' OR text IS NULL)"
+            " AND link NOT IN (SELECT link FROM files WHERE ver = ? AND status != 'error')", (docfile.VERSION,))]
+        self.stats["파일 할 일"] = len(links)
+        for i, link in enumerate(links):
+            self.progress("파일 글자 뽑기", i, len(links))
+            kind, status, text, note, size, data = "", "error", "", "", 0, b""
+            try:
+                data = self.api.download(link)
+                size = len(data)
+                kind, text = docfile.extract(data)
+                status = "ok" if text.strip() else "empty"
+            except docfile.Unsupported as e:
+                kind, status, note = docfile.kind_of(data), "skip", str(e)
+            except Exception as e:  # noqa: BLE001 (파일 하나가 안 돼도 나머지는 계속)
+                note = self.api.scrub(f"{type(e).__name__}: {e}")[:300]
+            self.con.execute("INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?,?)",
+                             (link, kind, status, size, text, note, docfile.VERSION, time.time()))
+            self.con.commit()
+            self.stats[f"파일:{status}"] += 1
+
     def run(self) -> None:
         """단계마다 따로: 한 단계가 실패해도 다음 단계는 해 본다 (인증 실패만 바로 멈춤)."""
         laws = {}
         for name, step in (("법령", lambda: laws.update(self.laws())),
                            ("위임", lambda: self.admrules(self.delegated(laws)) if laws else self.admrules({})),
-                           ("해석", self.interps)):
+                           ("해석", self.interps),
+                           ("파일", self.files)):
             try:
                 step()
             except AuthError:
@@ -613,6 +663,12 @@ class Runner:
                 samples.append({"kind": KINDS[kind], "title": title, "effective": eff, "units": n,
                                 "first": [{"part": p, "label": lb, "text": (t or "")[:160]} for p, lb, t in us]})
         out["samples"] = samples
+        out["files"] = {f"{k or '?'}:{st}": n for k, st, n in con.execute(
+            "SELECT kind, status, COUNT(*) FROM files GROUP BY kind, status ORDER BY 3 DESC")}
+        out["file_examples"] = [{"link": lk, "kind": k, "status": st, "note": nt, "text": (t or "")[:120]}
+                                for lk, k, st, nt, t in con.execute(
+            "SELECT link, kind, status, note, text FROM files WHERE rowid IN (SELECT MIN(rowid) FROM files"
+            " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
         con.close()
