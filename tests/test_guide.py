@@ -94,9 +94,9 @@ def test_collect_guides_and_fsk(tmp_path):
             '<form name="baseForm"><input type="hidden" name="bbs_no" value="bbs001"/></form>',
         ("POST", "https://www.foodsafetykorea.go.kr/portal/board/boardList.do"):
             json.dumps({"total_cnt": 1, "list": [{"ntctxt_no": 7, "titl": "품목제조보고 시 원료", "ctgrynm": "품목제조보고",
-                                                  "cret_dtm": "2026-10-01"}]}),
-        "https://www.foodsafetykorea.go.kr/portal/board/boardDetail.do?menu_grp=MENU_NEW04&menu_no=4108&bbs_no=bbs001&ntctxt_no=7":
-            '<div class="board-view"><p>질의: 원료 순서?</p><p>답변: 함량 순서입니다.</p></div><script>x()</script>',
+                                                  "cret_dtm": "2026.10.01", "faq_inquiry_content": "원료 순서?",
+                                                  "faq_answer_content": "함량 순서입니다.<br>많은 것부터.",
+                                                  "manufacture_titl": "", "cn": ""}]}),
     }
     r = law.Runner(tmp_path / "law.sqlite", "x", api=api)
     r.run_once()
@@ -109,8 +109,9 @@ def test_collect_guides_and_fsk(tmp_path):
     assert link == "https://www.mfds.go.kr/brd/m_1060/down.do?brd_id=data0011&seq=11&data_tp=A&file_seq=1"
     assert ("download", link) in api.log  # 파일 단계가 첨부 글자를 뽑는다
     text = con.execute("SELECT text FROM units WHERE key='fsk_qa:7'").fetchone()[0]
-    assert text == "질의: 원료 순서?\n답변: 함량 순서입니다."
+    assert text == "질의: 원료 순서?\n답변: 함량 순서입니다.\n많은 것부터."
+    assert not [k for k in api.log if k[0] == "web" and "boardDetail" in k[1]]  # 상세 화면은 안 연다
     api2 = FakeApi(routes())
     api2.pages_web = api.pages_web
     law.Runner(tmp_path / "law.sqlite", "x", api=api2).run_once()
-    assert not [k for k in api2.log if k[0] == "web" and "boardDetail" in k[1]]  # 바뀐 게 없으면 본문 다시 안 받음
+    assert law.Runner(tmp_path / "law.sqlite", "x").status()["runs"][0]["stats"]["fsk_qa:그대로"] == 1

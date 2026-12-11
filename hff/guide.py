@@ -115,7 +115,7 @@ def probe(http, pause: float = 1.5) -> list[dict]:
 
 # ---------- 수집 (2단계) ----------
 # 식약처 공무원지침서(m_1059)·민원인안내서(m_1060, 자주하는 질문집 포함): 목록 화면에 제목·등록번호·첨부·날짜가 다 있다.
-# 식품안전나라 법령 유권해석 모음(menu_no 4108): 목록은 boardList.do(JSON), 본문은 boardDetail.do.
+# 식품안전나라 법령 유권해석 모음(menu_no 4108): 목록 boardList.do(JSON)에 질의·답변·근거가 다 들어 있다.
 MFDS = "https://www.mfds.go.kr"
 FSK = "https://www.foodsafetykorea.go.kr"
 BOARDS = {"m_1059": "공무원지침서", "m_1060": "민원인안내서"}
@@ -170,16 +170,21 @@ def hidden_inputs(page: str, form: str = "baseForm") -> dict:
     return out
 
 
-def detail_text(page: str) -> str:
-    """본문 화면의 글: 스크립트·메뉴를 빼고, 본문 상자(있으면)만."""
-    body = re.sub(r"<(script|style)\b.*?</\1>", " ", page, flags=re.S | re.I)
-    for mark in ('class="board-view', 'class="bbs_view', 'id="contents"', 'class="contents'):
-        i = body.find(mark)
-        if i >= 0:
-            body = body[body.rfind("<", 0, i):]  # 그 태그 처음부터 (태그 조각이 글로 남지 않게)
-            break
-    lines = [_text(x) for x in re.split(r"<(?:br|/p|/tr|/li|/div|/h\d)\b[^>]*>", body, flags=re.I)]
-    return "\n".join(x for x in lines if x)[:60000]
+FSK_FIELDS = (("질의", "faq_inquiry_content"), ("답변", "faq_answer_content"), ("요지", "country_titl"),
+              ("근거규정", "manufacture_titl"), ("내용", "cn"))
+
+
+def fsk_text(row: dict) -> str:
+    """식품안전나라 유권해석 목록 한 줄 → '질의: … / 답변: … / 요지: … / 근거규정: …'."""
+    out = []
+    for label, key in FSK_FIELDS:
+        v = row.get(key)
+        if v:
+            t = "\n".join(x for x in (" ".join(line.split()) for line in
+                                       html.unescape(_TAG.sub("\n", re.sub(r"<br\s*/?>", "\n", str(v)))).splitlines()) if x)
+            if t:
+                out.append(f"{label}: {t}")
+    return "\n".join(out)
 
 
 def collect(col, kinds: dict) -> None:
@@ -245,26 +250,22 @@ def collect(col, kinds: dict) -> None:
         for i, (no, r) in enumerate(rows.items()):
             col.progress(f"식품안전나라 {name}", i, len(rows))
             key = f"fsk_qa:{no}"
-            version = str(r.get("last_updt_dtm") or r.get("updt_dtm") or r.get("cret_dtm") or r.get("cretdt") or "")
+            # 상세 화면은 글을 나중에 불러와서(빈 틀) 쓸 수 없다 → 목록 응답에 든 질의·답변·근거를 쓴다 (2026-12)
+            version = "v2|" + str(r.get("last_updt_dtm") or r.get("cret_dtm") or "")
             old = con.execute("SELECT version FROM docs WHERE key=?", (key,)).fetchone()
-            if old and old[0] == version and version:
+            if old and old[0] == version:
                 con.execute("UPDATE docs SET current=1 WHERE key=?", (key,))
                 col.stats["fsk_qa:그대로"] += 1
                 continue
-            url = f"{FSK}/portal/board/boardDetail.do?menu_grp={grp}&menu_no={menu_no}&bbs_no={bbs}&ntctxt_no={no}"
-            try:
-                text = detail_text(api.web(url))
-            except Exception as e:  # noqa: BLE001
-                col.stats["fsk_qa:실패"] += 1
-                if len(col.errors) < 10:
-                    col.errors.append(f"유권해석 {no}: {type(e).__name__}: {e}"[:300])
-                continue
-            debug.setdefault("fsk_detail", text[:2500])
+            text = fsk_text(r)
+            if not text:
+                col.stats["fsk_qa:본문없음"] += 1
             title = _text(str(r.get("titl") or ""))
             units = [("해석", title, text, "")]
+            url = f"{FSK}/portal/board/boardDetail.do?menu_grp={grp}&menu_no={menu_no}&bbs_no={bbs}&ntctxt_no={no}"
             d = {"key": key, "serial": no, "title": title, "sub": _text(str(r.get("ctgrynm") or "")),
-                 "org": "식품안전나라", "number": "", "effective": "",
-                 "promulgated": re.sub(r"\D", "", str(r.get("cret_dtm") or r.get("cretdt") or ""))[:8],
+                 "org": _text(str(r.get("cretr_nm") or "식품안전나라")), "number": "", "effective": "",
+                 "promulgated": re.sub(r"\D", "", str(r.get("cret_dtm") or ""))[:8],
                  "url": url, "version": version}
             law.save_doc(con, "fsk_qa", d, json.dumps({"row": r, "units": units}, ensure_ascii=False).encode(),
                          ({}, units))
