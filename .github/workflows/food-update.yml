@@ -20,6 +20,8 @@ on:
 
 permissions:
   contents: write
+  actions: write    # 자동 시험 실행 (scripts/push_via_ci.sh)
+  checks: read      # 자동 시험 결과 보기
 
 # 식품안전나라는 같은 키를 동시에 두 곳에서 쓰면 막는다 → 키를 쓰는 작업은 한 줄로 서서 하나씩
 concurrency:
@@ -62,10 +64,11 @@ jobs:
             gh release create food-db --title "일반식품 검색 파일 (자동)" --notes "GitHub Actions가 매일 자동으로 고칩니다."
           gh release upload food-db data/food.sqlite.xz --clobber
       - name: 판 표시 저장(커밋)
+        env:
+          GH_TOKEN: ${{ github.token }}   # 자동 시험 요청·결과 확인용
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add data/food.version
           git diff --cached --quiet || git commit -m "일반식품 갱신 $(cat data/food.version)"
-          git pull --rebase origin "${GITHUB_REF_NAME}"   # 다른 작업이 먼저 저장했으면 받아서 이어 붙인다
-          git push
+          scripts/push_via_ci.sh   # main이면 자동 시험 통과 후에만 올라간다
