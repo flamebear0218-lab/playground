@@ -6,7 +6,7 @@ import { MeContext, MetaContext, Spinner, useMe, useMeta } from "./components/ui
 import { Home } from "./pages/Home";
 import { SearchPage } from "./pages/SearchPage";
 import { AdminUsers } from "./pages/AdminUsers";
-import { LawPage } from "./pages/LawPage";
+import { LawDocPage, LawPage } from "./pages/LawPage";
 import { DeniedScreen, GroupPage, LoginScreen } from "./pages/Other";
 
 /** 관리자가 고른 색·크기(theme.json) → 화면 전체 색 변수 */
@@ -63,6 +63,7 @@ function WithMeta() {
           <Route element={<Layout />}>
             <Route index element={<Home />} />
             <Route path="law" element={<LawPage />} />
+            <Route path="law/doc" element={<LawDocPage />} />
             {Object.keys(meta.tabs).map((t) => (
               <Route key={t} path={t} element={<SearchPage key={t} table={t} />} />
             ))}
@@ -115,7 +116,7 @@ function Layout() {
           <NavLink to="/" end className="top">
             홈
           </NavLink>
-          <NavLink to="/law" className="top">
+          <NavLink to="/law" end className="top">
             법령 질의
           </NavLink>
           {Object.entries(menu).map(([g, items]) => (

@@ -288,9 +288,15 @@ def home(request: Request, q: str = "", user: User = Depends(current_user)):
 
 # ---------- AI 질의 ----------
 
+class Turn(BaseModel):
+    q: str
+    a: str = ""
+
+
 class AskBody(BaseModel):
     q: str
     detail: bool = False
+    prev: list[Turn] = []  # 법령 질의 '이어서 묻기': 앞 질문·답 (최대 2턴만 씀)
 
 
 @router.post("/ai")
@@ -333,7 +339,7 @@ LAW_AI = True  # 법령 AI 답변 (질문마다 Haiku 1~2원). 2026-12 사용자
 def _law_hit(h: dict) -> dict:
     from hff.lawai import _date
     from hff.lawindex import KIND_NAME
-    return {"kind": KIND_NAME.get(h["kind"], h["kind"]), "title": h["title"], "label": h["label"],
+    return {"key": h["key"], "kind": KIND_NAME.get(h["kind"], h["kind"]), "title": h["title"], "label": h["label"],
             "date": _date(h.get("date", "")), "url": h.get("url", ""), "text": _short(h["text"], 400)}
 
 
@@ -345,6 +351,27 @@ def law_search(request: Request, q: str = "", user: User = Depends(current_user)
         raise HTTPException(400, "질문을 넣어 주세요.")
     terms, hits = _ctx(request).law.index.search(q, limit=20)
     return {"terms": terms, "hits": [_law_hit(h) for h in hits], "ready": _ctx(request).law.index.path.exists()}
+
+
+@router.get("/law/doc")
+def law_doc(request: Request, key: str, user: User = Depends(current_user)):
+    """문서 전문 (저장해 둔 조문·해석·첨부 글자). 원문 주소가 없는 종류(식약처 법령해석 등)도 여기서 본다."""
+    from hff import law, lawstore
+    from hff.lawai import _date
+    from hff.lawindex import KIND_NAME
+    path = _ctx(request).law.path
+    if not path.exists():
+        raise HTTPException(404, "법령 자료를 모으는 중이에요.")
+    con = law.connect(path)
+    try:
+        d = lawstore.document(con, key)
+    finally:
+        con.close()
+    if d is None:
+        raise HTTPException(404, "문서를 찾지 못했어요.")
+    d["kind_name"] = KIND_NAME.get(d["kind"], d["kind"])
+    d["date"] = _date(d.get("effective") or d.get("promulgated") or "")
+    return d
 
 
 @router.post("/law/ask")
@@ -361,12 +388,16 @@ def law_ask(body: AskBody, request: Request, user: User = Depends(current_user))
         raise HTTPException(400, "질문을 넣어 주세요.")
     model = ctx.detail_model() if body.detail else ai.MODEL
     limiter = ctx.detail_limiter if body.detail else ctx.limiter
-    key = ("law", ctx.law.index.version(), vocab.normalize(q), model)
+    prev = [{"q": t.q.strip()[:300], "a": t.a.strip()[:1500]} for t in body.prev[-2:]]
+    key = ("law", ctx.law.index.version(), vocab.normalize(q), model,
+           *[vocab.normalize(t["q"]) for t in prev])  # 이어서 물은 질문은 앞 질문까지 같아야 같은 답
+
     ans = ctx.ai_cache.get_raw(key)  # 7일 동안 저장해 둔 답 (색인이 바뀌면 열쇠가 달라져 새로 답함)
     cached = ans is not None
     if not cached:
-        terms, hits = ctx.law.index.search(q, limit=lawai.MAX_EVIDENCE, follow=True)
-        ans = lawai.ask(client, q, hits, terms, limiter, detail=body.detail, model=model)
+        search_q = " ".join([t["q"] for t in prev[-1:]] + [q])  # 근거는 앞 질문까지 합쳐서 찾는다
+        terms, hits = ctx.law.index.search(search_q, limit=lawai.MAX_EVIDENCE, follow=True)
+        ans = lawai.ask(client, q, hits, terms, limiter, detail=body.detail, model=model, prev=prev)
         if ans["status"] in ("answer", "not_in_data", "unclear", "not_found"):
             ctx.ai_cache.put_raw(key, ans)
     out = {"status": ans["status"], "text": lawai.clean_refs(ans["text"]), "note": ai.STATUSES.get(ans["status"], ""),

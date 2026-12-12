@@ -354,3 +354,29 @@ def test_law_ai_eval_legacy_record_is_respected(tmp_path):
     r.ai_client = lambda: ai
     r.ai_eval_once()
     assert ai.calls == 0
+
+
+def test_law_doc_endpoint(data, tmp_path):
+    c = make_client(data, law_runner=_law_runner(tmp_path))
+    hit = c.get("/api/law/search", params={"q": "건강기능식품 정의"}).json()["hits"][0]
+    d = c.get("/api/law/doc", params={"key": hit["key"]}).json()
+    assert d["title"] == hit["title"] and d["units"] and d["kind_name"]
+    assert c.get("/api/law/doc", params={"key": "없는:문서"}).status_code == 404
+
+
+def test_law_follow_up_sends_previous_turn_and_caches_separately(data, tmp_path, monkeypatch):
+    from server import api as api_mod
+    monkeypatch.setattr(api_mod, "LAW_AI", True)
+    ai = FakeAI()
+    seen = []
+    orig = ai.create
+    ai.create = lambda **kw: (seen.append(kw["messages"][0]["content"]), orig(**kw))[1]
+    c = make_client(data, ai=ai, law_runner=_law_runner(tmp_path))
+    c.post("/api/law/ask", json={"q": "건강기능식품 정의"})
+    a = c.post("/api/law/ask", json={"q": "그럼 과태료는?", "prev": [{"q": "건강기능식품 정의", "a": "시험 답"}]}).json()
+    assert a["status"] == "answer" and ai.calls == 2
+    assert "[앞 대화" in seen[1] and "Q: 건강기능식품 정의" in seen[1] and "[앞 대화" not in seen[0]
+    again = c.post("/api/law/ask", json={"q": "그럼 과태료는?", "prev": [{"q": "건강기능식품 정의", "a": "x"}]}).json()
+    assert again["cached"] and ai.calls == 2
+    other = c.post("/api/law/ask", json={"q": "그럼 과태료는?"}).json()  # 앞 대화 없으면 다른 질문
+    assert not other["cached"]

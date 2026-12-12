@@ -198,25 +198,67 @@ def fts_query(terms: list[str]) -> str:
     return " OR ".join('"' + t.replace('"', "") + '"*' for t in terms)
 
 
+SYNONYMS_PATH = pathlib.Path(__file__).resolve().parent.parent / "data" / "law_synonyms.json"
+_SYN: list[list[str]] | None = None
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"[\s·ㆍ∙・]", "", t or "").lower()
+
+
+def synonyms() -> list[list[str]]:
+    global _SYN
+    if _SYN is None:
+        import json
+        try:
+            _SYN = json.loads(SYNONYMS_PATH.read_text("utf-8"))["groups"]
+        except (OSError, ValueError, KeyError):
+            _SYN = []
+    return _SYN
+
+
+def expand(question: str, terms: list[str]) -> list[list[str]]:
+    """낱말마다 [그 낱말, 같은 뜻 다른 말…]. 질문 속에 사전의 여러 낱말 말(예: '1일 섭취량')이 있으면 그 묶음도 더한다."""
+    groups = synonyms()
+    nq = _norm(question)
+    out = []
+    used = set()
+    for t in terms:
+        vs = [t]
+        for gi, grp in enumerate(groups):
+            if _norm(t) in {_norm(m) for m in grp}:
+                vs += [m for m in grp if _norm(m) != _norm(t)]
+                used.add(gi)
+        out.append(vs)
+    for gi, grp in enumerate(groups):
+        if gi not in used and any(len(_norm(m)) >= 2 and _norm(m) in nq for m in grp):
+            out.append(list(grp))
+    return out
+
+
 def search(con: sqlite3.Connection, question: str, limit: int = 12) -> tuple[list[str], list[dict]]:
-    """(찾은 낱말, 조각들). 낱말이 많이 맞을수록·제목에서 맞을수록 위로."""
+    """(찾은 낱말, 조각들). 낱말이 많이 맞을수록·제목에서 맞을수록 위로.
+    같은 뜻 다른 말(data/law_synonyms.json)로도 찾되, 질문의 말 그대로 맞은 결과를 조금 더 위로."""
     terms = query_terms(question)
     if not terms:
         return terms, []
+    groups = expand(question, terms)
+    every = list(dict.fromkeys(v for vs in groups for v in vs))
     rows = con.execute(
         "SELECT c.id, c.key, c.kind, c.title, c.sub, c.number, c.date, c.url, c.label, c.text, c.link,"
         " bm25(fts, 6.0, 3.0, 1.0) AS score FROM fts JOIN chunks c ON c.id = fts.rowid"
-        " WHERE fts MATCH ? ORDER BY score LIMIT 400", (fts_query(terms),)).fetchall()
+        " WHERE fts MATCH ? ORDER BY score LIMIT 400", (fts_query(every),)).fetchall()
     scored = []
     for r in rows:
         d = dict(zip(("id", "key", "kind", "title", "sub", "number", "date", "url", "label", "text", "link", "score"), r))
         hay = f"{d['title']} {d['label']} {d['text']}"
-        hits = sum(1 for t in terms if t in hay)  # 맞은 낱말 수 (많이 맞을수록 크게 앞으로)
+        hits = sum(1 for vs in groups if any(v in hay for v in vs))  # 맞은 낱말 수 (같은 뜻 말 포함)
+        exact = sum(1 for t in terms if t in hay)  # 질문의 말 그대로 맞은 수
         d["hits"] = hits
         w = KIND_WEIGHT.get(d["kind"], 0.9)
         if d["kind"] == "admrul" and not is_food(d["title"]):  # 식약처 고시 중 의약품·화장품 것은 뒤로
             w *= 0.5
-        d["rank"] = d["score"] * w * (1 + hits) ** 1.5
+        d["rank"] = d["score"] * w * (1 + hits) ** 1.5 * (1 + 0.1 * exact)
         scored.append(d)
     scored.sort(key=lambda d: d["rank"])  # bm25는 음수: 작을수록 좋음
     out, per, seen = [], {}, set()

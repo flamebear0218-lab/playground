@@ -117,3 +117,47 @@ def test_follow_annex_reference(tmp_path):
     assert [h["label"] for h in plain] == ["제6조(영양표시)"]
     _, hits = idx.search("영양표시 대상", limit=1, follow=True)
     assert [h["label"] for h in hits] == ["제6조(영양표시)", "[별표 1] 과태료의 부과기준"] and hits[1]["followed"]
+
+
+def test_synonym_finds_other_word_but_exact_word_ranks_higher(tmp_path, monkeypatch):
+    import json
+    rt = routes()
+    body = json.loads(json.dumps(rt[("lawService", "eflaw", "900")]))
+    body["법령"]["조문"]["조문단위"] += [
+        {"조문번호": "20", "조문여부": "조문", "조문제목": "소비기한", "조문내용": "제20조(소비기한) 소비기한은 날짜로 적는다."},
+        {"조문번호": "21", "조문여부": "조문", "조문제목": "유통기한", "조문내용": "제21조(유통기한) 유통기한은 예전 제도다."}]
+    rt[("lawService", "eflaw", "900")] = body
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=FakeApi(rt)).run_once()
+    idx = lawindex.LawIndex(p, tmp_path / "i.sqlite")
+    idx.refresh()
+    monkeypatch.setattr(lawindex, "_SYN", [["소비기한", "유통기한"]])
+    _, hits = idx.search("유통기한", limit=5)
+    labels = [h["label"] for h in hits]
+    assert labels[:2] == ["제21조(유통기한)", "제20조(소비기한)"]  # 다른 말로도 찾되, 그대로 맞은 것이 위
+    monkeypatch.setattr(lawindex, "_SYN", [])
+    _, hits = idx.search("유통기한", limit=5)
+    assert "제20조(소비기한)" not in [h["label"] for h in hits]
+
+
+def test_expand_multiword_entry():
+    groups = [["1일 섭취량", "일일섭취량"]]
+    import hff.lawindex as li
+    old, li._SYN = li._SYN, groups
+    try:
+        assert li.expand("1일 섭취량 표시", ["1일", "섭취량", "표시"])[-1] == ["1일 섭취량", "일일섭취량"]
+    finally:
+        li._SYN = old
+
+
+def test_document_full_text_with_file(tmp_path):
+    from hff import lawstore
+    api = FakeApi(routes())
+    api.files = {"https://www.law.go.kr/LSW/flDownload.do?flSeq=9": hwpx(["고시 전문 본문"])}
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=api).run_once()
+    d = lawstore.document(law.connect(p), "admrul:A1")
+    assert d["title"] == "건강기능식품의 기준 및 규격"
+    att = [u for u in d["units"] if u["part"] == "첨부" and u["label"] == "고시 전문.hwp"][0]
+    assert att["text"].startswith("고시 전문 본문") and not att["cut"]
+    assert lawstore.document(law.connect(p), "없는:문서") is None

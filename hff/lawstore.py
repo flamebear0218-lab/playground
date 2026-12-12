@@ -61,3 +61,36 @@ def reparse(con) -> int:
         con.execute("INSERT OR REPLACE INTO meta VALUES ('parser_done', ?)", (f"{lawparse.PARSER}:{time.time()}",))
     con.commit()
     return len(rows)
+
+
+def document(con, key: str, max_unit: int = 30000, max_total: int = 400000) -> dict | None:
+    """문서 하나의 전문 (화면 '전문 보기'): 정보 + 조문·부칙·별표·해석 + 첨부·별표 파일에서 뽑은 글자.
+    파일 글이 아주 길면(고시 전문 등) 앞부분만 (max_unit). 전체도 max_total까지."""
+    row = con.execute("SELECT key, kind, title, sub, org, number, effective, promulgated, url FROM docs WHERE key=?",
+                      (key,)).fetchone()
+    if row is None:
+        return None
+    d = dict(zip(("key", "kind", "title", "sub", "org", "number", "effective", "promulgated", "url"), row))
+    files = {}
+    units, total = [], 0
+    for part, label, text, link in con.execute("SELECT part, label, text, link FROM units WHERE key=? ORDER BY seq",
+                                               (key,)):
+        body, cut = text or "", False
+        cands = (link or "").split()
+        if cands and (not body or part == "첨부"):
+            for c in cands:
+                if c not in files:
+                    r = con.execute("SELECT text FROM files WHERE link=? AND status='ok'", (c,)).fetchone()
+                    files[c] = r[0] if r else ""
+                if files[c]:
+                    body = files[c]
+                    break
+        if len(body) > max_unit:
+            body, cut = body[:max_unit], True
+        if total + len(body) > max_total:
+            units.append({"part": part, "label": label, "text": "", "cut": True, "link": cands[-1] if cands else ""})
+            continue
+        total += len(body)
+        units.append({"part": part, "label": label, "text": body, "cut": cut, "link": cands[-1] if cands else ""})
+    d["units"] = units
+    return d

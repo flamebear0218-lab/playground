@@ -62,16 +62,25 @@ def clean_refs(text: str) -> str:
     return re.sub(r"\s+([.,)])", r"\1", re.sub(r" {2,}", " ", text)).strip()
 
 
+def history(prev: list[dict] | None) -> str:
+    """이어서 묻기: 앞 질문·답 (최대 2턴, 짧게). 지금 질문이 앞 대화를 이어받는 것임을 AI가 알게."""
+    if not prev:
+        return ""
+    lines = [f"Q: {_cut(t.get('q', ''), 300)}\nA: {_cut(t.get('a', ''), 1200)}" for t in prev[-2:]]
+    return "[앞 대화 — 지금 질문은 이 대화를 이어서 묻는 것이다. 답의 근거는 여전히 [자료]만]\n" + "\n".join(lines) + "\n\n"
+
+
 def evidence(hits: list[dict]) -> list[dict]:
     out = []
     for i, h in enumerate(hits[:MAX_EVIDENCE + 3], 1):  # +3: 조문이 가리켜 따라온 별표
-        out.append({"id": f"L{i}", "kind": KIND_NAME.get(h["kind"], h["kind"]), "title": h["title"], "label": h["label"],
+        out.append({"id": f"L{i}", "key": h.get("key", ""), "kind": KIND_NAME.get(h["kind"], h["kind"]),
+                    "title": h["title"], "label": h["label"],
                     "date": _date(h.get("date", "")), "url": h.get("url", ""), "text": _cut(h["text"])})
     return out
 
 
 def ask(client, question: str, hits: list[dict], terms: list[str], limiter: ai.DailyLimit,
-        detail: bool = False, model: str | None = None) -> dict:
+        detail: bool = False, model: str | None = None, prev: list[dict] | None = None) -> dict:
     """근거가 있으면 AI에게 묻는다 → {status, text, used, terms, tokens, model, error}."""
     base = {"terms": terms, "used": [], "tokens": [0, 0], "model": model or ai.MODEL, "error": ""}
     ev = evidence(hits)
@@ -88,7 +97,7 @@ def ask(client, question: str, hits: list[dict], terms: list[str], limiter: ai.D
         system=SYSTEM.replace("{detail}", ai.DETAIL_EXTRA if detail else ""),
         output_config={"effort": "medium" if detail else "low",
                        "format": {"type": "json_schema", "schema": SCHEMA}},
-        messages=[{"role": "user", "content": f"[자료]\n{data}\n\n[질문]\n{question}"}],
+        messages=[{"role": "user", "content": f"[자료]\n{data}\n\n{history(prev)}[질문]\n{question}"}],
     )
     try:
         if model == ai.MODEL:

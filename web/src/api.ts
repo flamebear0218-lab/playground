@@ -95,7 +95,19 @@ export type AiAnswer = {
   cost?: { model: string; won: number; input: number; output: number };
 };
 
-export type LawSource = { kind: string; title: string; label: string; date: string; url: string; text?: string };
+export type LawSource = { key: string; kind: string; title: string; label: string; date: string; url: string; text?: string };
+export type LawDoc = {
+  key: string;
+  kind_name: string;
+  title: string;
+  sub: string;
+  org: string;
+  number: string;
+  date: string;
+  url: string;
+  units: { part: string; label: string; text: string; cut: boolean; link: string }[];
+};
+export type LawTurn = { q: string; a: string };
 export type LawSearch = { terms: string[]; hits: LawSource[]; ready: boolean };
 export type LawAnswer = Omit<AiAnswer, "used"> & { used: LawSource[] };
 
@@ -181,7 +193,8 @@ export const api = {
   home: (q: string) => call<HomeResult>(`/api/home?q=${encodeURIComponent(q)}`),
   ai: (q: string, detail: boolean) => askOnce<AiAnswer>(q, detail, "/api/ai"),
   lawSearch: (q: string) => call<LawSearch>(`/api/law/search?q=${encodeURIComponent(q)}`),
-  lawAsk: (q: string, detail: boolean) => askOnce<LawAnswer>(q, detail, "/api/law/ask"),
+  lawAsk: (q: string, detail: boolean, prev: LawTurn[] = []) => askOnce<LawAnswer>(q, detail, "/api/law/ask", prev),
+  lawDoc: (key: string) => call<LawDoc>(`/api/law/doc?key=${encodeURIComponent(key)}`),
   logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   requestAccess: () => call<{ ok: boolean }>("/api/access-request", { method: "POST" }),
   adminState: () => call<{ is_admin: boolean; unlocked: boolean; has_password: boolean }>("/api/admin/state"),
@@ -195,11 +208,13 @@ export const api = {
 
 /** 같은 AI 질문이 아직 진행 중이면 새로 묻지 않고 그 답을 같이 기다린다 (두 번 눌러도 비용은 한 번). */
 const inflight = new Map<string, Promise<unknown>>();
-function askOnce<T>(q: string, detail: boolean, url: string): Promise<T> {
-  const key = `${url}:${detail ? 1 : 0}:${q}`;
+function askOnce<T>(q: string, detail: boolean, url: string, prev: LawTurn[] = []): Promise<T> {
+  const key = `${url}:${detail ? 1 : 0}:${prev.map((t) => t.q).join("|")}:${q}`;
   let p = inflight.get(key) as Promise<T> | undefined;
   if (!p) {
-    p = call<T>(url, json("POST", { q, detail })).finally(() => inflight.delete(key));
+    p = call<T>(url, json("POST", prev.length ? { q, detail, prev } : { q, detail })).finally(() =>
+      inflight.delete(key),
+    );
     inflight.set(key, p);
   }
   return p;
