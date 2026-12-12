@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from hff import gramindex
 from hff.links import recog_keys
 from hff.schema import SEARCH_COLS, SEP, normalize
 
@@ -147,7 +148,10 @@ def _expr(col: str) -> str:
     return f"REPLACE(REPLACE(LOWER({col}), ' ', ''), char(10), '')"
 
 
-def _term_sql(t: Term, table: str = "") -> tuple[str, list[str]]:
+def _term_sql(t: Term, table: str = "", gram: bool = False) -> tuple[str, list[str]]:
+    if gram and (gcols := gramindex.usable(t.col, table, t.alts)):  # 색인으로 (빠름)
+        return (f"(rowid IN (SELECT rowid FROM {gramindex.ALIAS}.{table}(?)))",
+                [gramindex.match(gcols, t.alts)])
     cols = ANY_COLS.get(table, []) if t.col == "*" else [t.col]
     sql = "(" + " OR ".join(f"{_expr(c)} LIKE ? ESCAPE '\\'" for c in cols for _ in t.alts) + ")"
     return sql, [_like(a) for _ in cols for a in t.alts]
@@ -187,7 +191,8 @@ def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]
     if not terms and not base:
         return Result(0, [], terms=terms)
 
-    parts = [_term_sql(t, table) for t in terms]
+    gram = gramindex.attached(con, table)
+    parts = [_term_sql(t, table, gram) for t in terms]
     where = base + [s for s, _ in parts]
     params = base_p + [p for _, ps in parts for p in ps]
     w = " WHERE " + " AND ".join(where)
@@ -202,10 +207,15 @@ def search(con: sqlite3.Connection, table: str, conditions: list[tuple[str, str]
     if total < FEW and n > need:
         score = " + ".join(s for s, _ in parts)
         s_params = [p for _, ps in parts for p in ps]
-        pw = " AND ".join(base + [f"({score}) >= ?", f"({score}) < ?"])
+        cand = []  # 색인이 있으면 '단어 하나라도 맞는 줄'만 놓고 센다 (109만 줄을 다 세지 않게)
+        if gram and all(gramindex.usable(t.col, table, t.alts) for t in terms):
+            g = gramindex.ALIAS
+            cand = [(f"rowid IN (SELECT rowid FROM {g}.{table}(?))",
+                     " OR ".join(gramindex.match(gramindex.usable(t.col, table, t.alts), t.alts) for t in terms))]
+        pw = " AND ".join(base + [c for c, _ in cand] + [f"({score}) >= ?", f"({score}) < ?"])
         sql = (f"SELECT rowid AS _id, *, ({score}) AS _matched FROM {table} WHERE {pw}"
                f" ORDER BY _matched DESC, {_order(table)[10:]} LIMIT ?")
-        p = s_params + base_p + s_params + [need] + s_params + [n] + [limit]
+        p = s_params + base_p + [v for _, v in cand] + s_params + [need] + s_params + [n] + [limit]
         res.partial = [dict(r) for r in con.execute(sql, p)]
         res.need = need
     return res

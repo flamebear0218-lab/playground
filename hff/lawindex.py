@@ -351,6 +351,51 @@ class LawIndex:
             con.close()
 
 
+LIB_FIELDS = ("title", "text", "all")  # 제목 / 내용 / 제목+내용
+
+
+def library(law_con: sqlite3.Connection, index_con: sqlite3.Connection | None, kind: str = "", field: str = "title",
+            q: str = "", page: int = 1, size: int = 20) -> dict:
+    """자료실: 모은 문서(현행) 목록. 종류로 거르고, 제목·내용으로 찾고, 최근 날짜부터 쪽마다 size개.
+    - 제목: 띄어쓰기를 뺀 글자로 찾는다 ('품목제조 보고' = '품목제조보고').
+    - 내용: 검색 색인에서 낱말 앞부분으로 찾는다 (낱말마다 모두 맞아야 함)."""
+    page, size = max(1, page), min(max(1, size), 100)
+    where, params = ["current=1"], []
+    counts = dict(law_con.execute("SELECT kind, COUNT(*) FROM docs WHERE current=1 GROUP BY kind").fetchall())
+    if kind:
+        where.append("kind=?")
+        params.append(kind)
+    words = [w for w in (q or "").split() if w.replace('"', "")][:8]
+    if words:
+        conds = []
+        if field in ("title", "all"):
+            conds.append("REPLACE(LOWER(title || ' ' || COALESCE(sub,'')), ' ', '') LIKE ?")
+            params.append("%" + "".join(words).lower().replace("%", "").replace("_", "") + "%")
+        if field in ("text", "all") and index_con is not None:
+            expr = "{label text} : (" + " AND ".join('"' + w.replace('"', "") + '"*' for w in words) + ")"
+            keys = [r[0] for r in index_con.execute(
+                "SELECT DISTINCT c.key FROM fts JOIN chunks c ON c.id = fts.rowid WHERE fts MATCH ?", (expr,))]
+            law_con.execute("CREATE TEMP TABLE IF NOT EXISTS lib_keys (key TEXT PRIMARY KEY)")
+            law_con.execute("DELETE FROM lib_keys")
+            law_con.executemany("INSERT OR IGNORE INTO lib_keys VALUES (?)", ((k,) for k in keys))
+            conds.append("key IN (SELECT key FROM lib_keys)")
+        where.append("(" + (" OR ".join(conds) or "0") + ")")
+    w = " WHERE " + " AND ".join(where)
+    total = law_con.execute(f"SELECT COUNT(*) FROM docs{w}", params).fetchone()[0]
+    rows = law_con.execute(
+        f"SELECT key, kind, title, sub, org, number, COALESCE(NULLIF(effective,''), promulgated, '') AS d FROM docs{w}"
+        " ORDER BY d DESC, title LIMIT ? OFFSET ?", params + [size, (page - 1) * size]).fetchall()
+    items = []
+    for key, k, title, sub, org, number, d in rows:
+        digits = "".join(ch for ch in (d or "") if ch.isdigit())
+        items.append({"key": key, "kind": k, "kind_name": KIND_NAME.get(k, k), "title": title or "", "sub": sub or "",
+                      "org": org or "", "number": number or "",
+                      "date": f"{digits[:4]}.{digits[4:6]}.{digits[6:8]}" if len(digits) >= 8 else ""})
+    return {"total": total, "page": page, "size": size, "pages": max(1, -(-total // size)), "items": items,
+            "kinds": [{"kind": k, "name": KIND_NAME.get(k, k), "n": counts[k]} for k in KIND_NAME if k in counts],
+            "all": sum(counts.values())}
+
+
 def evaluate(index: "LawIndex", eval_path: pathlib.Path, k: int = 5) -> dict:
     """정답지로 검색 점검 (AI 없이 0원): 위쪽 k개 결과의 제목·조문 이름에 기대한 말이 있으면 맞음."""
     import json

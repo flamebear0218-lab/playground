@@ -139,7 +139,7 @@ function AiBox({ q }: { q: string }) {
     <div className="box aibox">
       <div className="box-head">
         <span>
-          <b>AI 답변</b> <span className="tag">식품안전나라 자료 안에서만 답해요 · 참고용</span>
+          <b>AI 답변</b>
         </span>
         {!asked && (
           <button className="btn small" onClick={() => setAsked(true)}>

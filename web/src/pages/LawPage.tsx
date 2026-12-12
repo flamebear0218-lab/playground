@@ -5,8 +5,6 @@ import { api, type LawAnswer, type LawDoc, type LawSearch, type LawSource, type 
 import { Mark, Spinner, useAsync, useMe, useMeta } from "../components/ui";
 
 const EXAMPLES = ["식품 품목제조보고는 언제까지 해야 하나요?", "알레르기 유발물질 표시 대상 원재료는?", "자가품질검사 주기는?"];
-const NOTE =
-  "자료: 법제처 국가법령정보(법령·고시·법령해석), 식품의약품안전처(안내서·지침), 식품안전나라(법령 유권해석). 참고용이며, 실제 판단은 원문과 담당 기관에 확인하세요.";
 
 export function LawPage() {
   const meta = useMeta();
@@ -41,7 +39,6 @@ export function LawPage() {
         </form>
         {!q && (
           <p className="caption examples">
-            예:{" "}
             {EXAMPLES.map((x) => (
               <button key={x} className="btn small link" onClick={() => submit(x)}>
                 {x}
@@ -56,7 +53,6 @@ export function LawPage() {
           <LawResults key={"r" + q} q={q} />
         </>
       )}
-      <p className="caption">{NOTE}</p>
     </div>
   );
 }
@@ -315,7 +311,6 @@ export function LawDocPage() {
           {u.cut && <p className="caption">… 너무 길어 앞부분만 보여요. 전체는 파일을 열어 보세요.</p>}
         </section>
       ))}
-      <p className="caption">{NOTE}</p>
     </div>
   );
 }

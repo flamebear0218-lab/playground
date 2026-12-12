@@ -108,6 +108,16 @@ export type LawDoc = {
   units: { part: string; label: string; text: string; cut: boolean; link: string }[];
 };
 export type LawTurn = { q: string; a: string };
+export type LawLibItem = { key: string; kind: string; kind_name: string; title: string; sub: string; org: string; number: string; date: string };
+export type LawLibrary = {
+  total: number;
+  page: number;
+  size: number;
+  pages: number;
+  items: LawLibItem[];
+  kinds: { kind: string; name: string; n: number }[];
+  all: number;
+};
 export type LawSearch = { terms: string[]; hits: LawSource[]; ready: boolean };
 export type LawAnswer = Omit<AiAnswer, "used"> & { used: LawSource[] };
 
@@ -194,6 +204,7 @@ export const api = {
   ai: (q: string, detail: boolean) => askOnce<AiAnswer>(q, detail, "/api/ai"),
   lawSearch: (q: string) => call<LawSearch>(`/api/law/search?q=${encodeURIComponent(q)}`),
   lawAsk: (q: string, detail: boolean, prev: LawTurn[] = []) => askOnce<LawAnswer>(q, detail, "/api/law/ask", prev),
+  lawLibrary: (p: Record<string, string>) => call<LawLibrary>(`/api/law/library?${new URLSearchParams(p)}`),
   lawDoc: (key: string) => call<LawDoc>(`/api/law/doc?key=${encodeURIComponent(key)}`),
   logout: () => call<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   requestAccess: () => call<{ ok: boolean }>("/api/access-request", { method: "POST" }),

@@ -7,6 +7,7 @@ import { Home } from "./pages/Home";
 import { SearchPage } from "./pages/SearchPage";
 import { AdminUsers } from "./pages/AdminUsers";
 import { LawDocPage, LawPage } from "./pages/LawPage";
+import { LawLibraryPage } from "./pages/LawLibrary";
 import { DeniedScreen, GroupPage, LoginScreen } from "./pages/Other";
 
 /** 관리자가 고른 색·크기(theme.json) → 화면 전체 색 변수 */
@@ -64,6 +65,7 @@ function WithMeta() {
             <Route index element={<Home />} />
             <Route path="law" element={<LawPage />} />
             <Route path="law/doc" element={<LawDocPage />} />
+            <Route path="law/library" element={<LawLibraryPage />} />
             {Object.keys(meta.tabs).map((t) => (
               <Route key={t} path={t} element={<SearchPage key={t} table={t} />} />
             ))}
@@ -116,9 +118,17 @@ function Layout() {
           <NavLink to="/" end className="top">
             홈
           </NavLink>
-          <NavLink to="/law" end className="top">
-            법령 질의
-          </NavLink>
+          <div className="side-grp">
+            <NavLink to="/law" className="sec">
+              법령
+            </NavLink>
+            <div className="sub">
+              <NavLink to="/law" end>
+                질의
+              </NavLink>
+              <NavLink to="/law/library">자료실</NavLink>
+            </div>
+          </div>
           {Object.entries(menu).map(([g, items]) => (
             <div key={g} className="side-grp">
               <NavLink to={`/${meta.groups[g]}`} end className="sec">

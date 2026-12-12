@@ -71,6 +71,13 @@ def stats(request: Request, user: User = Depends(current_user)):
     }
 
 
+@router.get("/search-status")
+def search_status(request: Request):
+    """검색 색인 상태 (로그인 없이). 색인이 준비되기 전에는 느린 예전 방식으로 찾는다."""
+    ctx = _ctx(request)
+    return {"hff": ctx.hff.gram.status(ctx.hff.version), "food": ctx.food.gram.status(ctx.food.version)}
+
+
 @router.get("/law/status")
 def law_status(request: Request):
     """법령 자료 수집 상태: 로그인 없이 (공개 법령의 건수·마지막 실행·응답 모양만. 비밀값 없음)."""
@@ -372,6 +379,28 @@ def law_doc(request: Request, key: str, user: User = Depends(current_user)):
     d["kind_name"] = KIND_NAME.get(d["kind"], d["kind"])
     d["date"] = _date(d.get("effective") or d.get("promulgated") or "")
     return d
+
+
+@router.get("/law/library")
+def law_library(request: Request, kind: str = "", field: str = "title", q: str = "", page: int = 1, size: int = 20,
+                user: User = Depends(current_user)):
+    """자료실: 모은 문서 목록 (종류·제목·내용으로 찾기, 쪽 넘기기)."""
+    from hff import law
+    from hff.lawindex import KIND_NAME, LIB_FIELDS, library
+    if field not in LIB_FIELDS:
+        raise HTTPException(400, "검색 기준은 제목·내용·제목+내용 중 하나예요.")
+    if kind and kind not in KIND_NAME:
+        raise HTTPException(400, "없는 종류예요.")
+    ctx = _ctx(request)
+    if not ctx.law.path.exists():
+        raise HTTPException(404, "법령 자료를 모으는 중이에요.")
+    con, icon = law.connect(ctx.law.path), ctx.law.index.con()
+    try:
+        return library(con, icon, kind, field, q.strip()[:100], page, size)
+    finally:
+        con.close()
+        if icon is not None:
+            icon.close()
 
 
 @router.post("/law/ask")

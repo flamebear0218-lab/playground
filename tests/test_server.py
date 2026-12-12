@@ -52,7 +52,7 @@ def data(tmp_path_factory):
     xz = d / "hff.sqlite.xz"
     xz.write_bytes(lzma.compress((d / "built.sqlite").read_bytes()))
     vocab = Vocab()
-    hff = HffData(xz, d / "hff.sqlite", vocab_store=vocab)
+    hff = HffData(xz, d / "hff.sqlite", vocab_store=vocab, gram_background=False)
     fdb = d / "food.sqlite"
     con = sqlite3.connect(fdb)
     food.create(con)
@@ -380,3 +380,29 @@ def test_law_follow_up_sends_previous_turn_and_caches_separately(data, tmp_path,
     assert again["cached"] and ai.calls == 2
     other = c.post("/api/law/ask", json={"q": "그럼 과태료는?"}).json()  # 앞 대화 없으면 다른 질문
     assert not other["cached"]
+
+
+def test_law_library_lists_filters_and_pages(data, tmp_path):
+    c = make_client(data, law_runner=_law_runner(tmp_path))
+    r = c.get("/api/law/library").json()
+    assert r["total"] == r["all"] == 5 and r["pages"] == 1
+    assert [x["date"] for x in r["items"]][:2] == ["2026.03.01", "2026.03.01"]  # 최근 날짜부터
+    assert {k["kind"]: k["n"] for k in r["kinds"]}["admrul"] == 2
+    one = c.get("/api/law/library", params={"size": 2, "page": 3}).json()
+    assert one["pages"] == 3 and len(one["items"]) == 1
+    assert c.get("/api/law/library", params={"kind": "admrul"}).json()["total"] == 2
+    t = c.get("/api/law/library", params={"q": "기준 및규격"}).json()  # 띄어쓰기 달라도 제목에서 찾음
+    assert [x["key"] for x in t["items"]] == ["admrul:A1"]
+    body = c.get("/api/law/library", params={"q": "정의", "field": "text"}).json()
+    assert body["total"] >= 1 and all("정의" not in x["title"] for x in body["items"])  # 제목엔 없고 내용에 있음
+    assert c.get("/api/law/library", params={"q": "정의", "field": "title"}).json()["total"] == 0
+    both = c.get("/api/law/library", params={"q": "정의", "field": "all"}).json()
+    assert both["total"] == body["total"]
+    assert c.get("/api/law/library", params={"field": "x"}).status_code == 400
+    assert c.get("/api/law/library", params={"kind": "x"}).status_code == 400
+
+
+def test_search_status_public(data):
+    c = make_client(data, google_client_id="x", google_client_secret="y")
+    r = c.get("/api/search-status").json()
+    assert r["hff"]["ready"] is True and r["food"]["ready"] is True

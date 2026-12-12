@@ -13,7 +13,7 @@ import sqlite3
 import threading
 import time
 
-from hff import food, vocab
+from hff import food, gramindex, vocab
 from hff.links import NotifiedIndex, RecogIndex
 from hff.search import DB, DB_XZ, data_version, open_db
 
@@ -22,6 +22,63 @@ def _connect(path: pathlib.Path) -> sqlite3.Connection:
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
+
+
+class GramFile:
+    """검색 색인 파일 하나 (데이터 파일 옆 *_gram.sqlite). 판이 다르면 다시 만들고, 다 되면 연결에 붙인다."""
+
+    def __init__(self, src: pathlib.Path, tables: list[str]):
+        self.src, self.tables = src, tables
+        self.path = src.with_name(src.stem + "_gram.sqlite")
+        self.ready_key = ""      # 다 만든 색인의 판 (데이터 판:GRAM_REV)
+        self.building = ""       # 지금 만드는 판
+        self.error = ""
+        self.seconds = 0.0
+        self._lock = threading.Lock()
+
+    def ready(self, version: str) -> bool:
+        return bool(version) and self.ready_key == gramindex.key(version)
+
+    def ensure(self, version: str, background: bool = True) -> None:
+        k = gramindex.key(version)
+        if gramindex.built_version(self.path) == k:  # 전에 만들어 둔 것 (서버를 다시 켜도 남는다)
+            self.ready_key = k
+            return
+        with self._lock:
+            if self.building == k:
+                return
+            self.building = k
+        if background:
+            threading.Thread(target=self._build, args=(k,), daemon=True).start()
+        else:
+            self._build(k)
+
+    def _build(self, k: str) -> None:
+        t = time.time()
+        try:
+            gramindex.build(self.src, self.path, self.tables, k)
+            self.ready_key, self.error = k, ""
+        except Exception as e:  # noqa: BLE001 (색인이 없어도 검색은 된다. 느릴 뿐)
+            self.error = f"{type(e).__name__}: {e}"
+        finally:
+            self.seconds = round(time.time() - t, 1)
+            with self._lock:
+                if self.building == k:
+                    self.building = ""
+
+    def attach(self, local, con: sqlite3.Connection, version: str) -> None:
+        """이 일하는 줄의 연결에 아직 안 붙였고, 색인이 준비됐으면 붙인다."""
+        if getattr(local, "gram", "") == version or not self.ready(version):
+            return
+        try:
+            gramindex.attach(con, self.path)
+            local.gram = version
+        except sqlite3.Error as e:
+            self.error = f"붙이기 실패: {e}"
+
+    def status(self, version: str) -> dict:
+        return {"ready": self.ready(version), "building": bool(self.building), "error": self.error,
+                "seconds": self.seconds}
 
 
 class Vocab:
@@ -43,8 +100,10 @@ class HffData:
     CHECK_EVERY = 600  # 10분마다 파일이 바뀌었는지 본다
 
     def __init__(self, xz_path: pathlib.Path = DB_XZ, db_path: pathlib.Path = DB, vocab_store: Vocab | None = None,
-                 build_vocab: bool = True):
+                 build_vocab: bool = True, gram_background: bool = True):
         self.xz_path, self.db_path = xz_path, db_path
+        self.gram = GramFile(db_path, ["products"])
+        self.gram_background = gram_background
         self.vocab = vocab_store or Vocab()
         self.build_vocab = build_vocab
         self.version = ""
@@ -75,6 +134,7 @@ class HffData:
                 self._write_vocab(con, ver, raw, names)
             con.close()
             self.version = ver
+        self.gram.ensure(self.version, background=self.gram_background)
 
     def _write_vocab(self, con, ver: str, raw: list[str], names: list[str]) -> None:
         q = lambda sql: (r[0] for r in con.execute(sql))  # noqa: E731
@@ -93,7 +153,8 @@ class HffData:
         c = getattr(self._local, "con", None)
         if c is None or getattr(self._local, "ver", None) != self.version:
             c = _connect(self.db_path)
-            self._local.con, self._local.ver = c, self.version
+            self._local.con, self._local.ver, self._local.gram = c, self.version, ""
+        self.gram.attach(self._local, c, self.version)
         return c
 
     def built_at(self) -> str:
@@ -113,6 +174,7 @@ class FoodData:
         self.version = version_file.read_text().strip() if version_file.exists() else ""
         self.progress, self.error, self.ready = 0.0, "", False
         self.raw_top: list[str] = []
+        self.gram = GramFile(db_path, ["foods"])
         self._local = threading.local()
         if not self.version:
             return
@@ -139,6 +201,7 @@ class FoodData:
         except Exception as e:  # noqa: BLE001
             self.error = f"{type(e).__name__}: {e}"
             return
+        self.gram.ensure(self.version, background=False)  # 이미 뒤에서 도는 중. 다 될 때까지는 예전 방식으로 찾는다
         try:  # 자동완성 목록 (몇 초~수십 초. 그동안은 추천 없이 검색만)
             c = _connect(self.db_path)
             raw = vocab.terms_from((r[0] for r in c.execute("SELECT raw FROM foods")), min_count=10)
@@ -158,7 +221,8 @@ class FoodData:
         c = getattr(self._local, "con", None)
         if c is None:
             c = _connect(self.db_path)
-            self._local.con = c
+            self._local.con, self._local.gram = c, ""
+        self.gram.attach(self._local, c, self.version)
         return c
 
     def updated_through(self) -> str | None:
