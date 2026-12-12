@@ -61,6 +61,21 @@ class Ledger:
             con.close()
         return PaidRun(self, name, rev, budget)
 
+    def resume(self, name: str, rev: str) -> PaidRun | None:
+        """서버 재시작으로 끊긴 일(시작만 적히고 끝나지 않음)을 이어 한다. 쓴 돈은 이어서 센다 → 예산 상한은 그대로.
+        이어 할 수 있는 일에만 쓴다 (예: OCR — 이미 읽은 파일은 저장돼 있어 남은 것만 읽음)."""
+        con = self._con()
+        try:
+            row = con.execute("SELECT won, budget FROM paid_runs WHERE name=? AND rev=? AND status='running'"
+                              " AND finished IS NULL", (name, rev)).fetchone()
+        finally:
+            con.close()
+        if row is None:
+            return None
+        run = PaidRun(self, name, rev, row[1])
+        run.won = row[0] or 0.0
+        return run
+
     def mark_done_before(self, name: str, rev: str, note: str) -> None:
         """이 장치가 생기기 전에 이미 한 일을 장부에 옮겨 적는다 (다시 돌지 않게)."""
         con = self._con()

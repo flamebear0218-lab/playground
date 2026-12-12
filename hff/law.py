@@ -24,7 +24,7 @@ REV = "9"             # 모으는 방법(대상·요청)을 바꾸면 올린다 
 AI_EVAL_REV = "2"     # 법령 AI 답 점검(정답지 20문항, 약 30원): 판마다 한 번만 (장부 hff/paid.py). 다시 돌리려면 올린다
 AI_EVAL_BUDGET = 100  # 원. 넘으면 그 자리에서 멈춘다
 OCR_REV = "1"         # 스캔 PDF 글자 읽기(유료): 판마다 한 번. 예상 비용이 예산 안일 때만 시작
-OCR_BUDGET = 1000     # 원 (2026-12 사용자 허락: 예산 상한 1,000원)
+OCR_BUDGET = 2000     # 원 (2026-12 사용자 허락: 1,466쪽 예상 약 1,760원 → 상한 2,000원)
 
 
 class Runner:
@@ -116,13 +116,19 @@ class Runner:
         """스캔 PDF 글자 읽기: 먼저 무료로 쪽수를 세어(계획) 상태 주소에 적고, 예상 비용이 예산 안이면 한 번만 읽는다."""
         if self.ai_client is None or self.running or self.ai_client() is None:
             return
-        from hff import ai, lawocr, paid
+        from hff import lawocr
         ledger = self.ledger()
-        if ledger.done("스캔 PDF 글자 읽기", OCR_REV):
+        resumed = ledger.resume("스캔 PDF 글자 읽기", OCR_REV)  # 서버 재시작으로 끊겼으면 남은 파일만 이어서
+        if resumed is None and ledger.done("스캔 PDF 글자 읽기", OCR_REV):
             return
         con = connect(self.path)
         try:
             if not lawocr.targets(con):
+                if resumed:
+                    ledger.finish(resumed, "done", "이어서 끝냄")
+                return
+            if resumed:
+                self._ocr(con, ledger, resumed)
                 return
             self.phase = "스캔 PDF 쪽수 세기 (무료)"
             api = self.api_factory()
@@ -135,17 +141,21 @@ class Runner:
                                f"{len(plan['files'])}개 파일 {plan['pages']}쪽, 예상 {plan['estimate_won']}원")
             if run is None:
                 return
-            self.phase = "스캔 PDF 글자 읽기"
-            status, note = "done", ""
-            try:
-                res = lawocr.run(con, api, self.ai_client(), run, ai.MODEL)
-                note = f"읽음 {res['done']}개, 실패 {res['failed']}개"
-            except paid.OverBudget as e:
-                status, note = "budget_stop", str(e)
-            ledger.finish(run, status, note)
+            self._ocr(con, ledger, run)
         finally:
             con.close()
             self.phase = ""
+
+    def _ocr(self, con, ledger, run) -> None:
+        from hff import ai, lawocr, paid
+        self.phase = "스캔 PDF 글자 읽기"
+        status, note = "done", ""
+        try:
+            res = lawocr.run(con, self.api_factory(), self.ai_client(), run, ai.MODEL)
+            note = f"읽음 {res['done']}개, 실패 {res['failed']}개"
+        except paid.OverBudget as e:
+            status, note = "budget_stop", str(e)
+        ledger.finish(run, status, note)
 
     def ledger(self):
         from hff import paid
