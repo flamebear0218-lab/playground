@@ -365,7 +365,7 @@ def law_ask(body: AskBody, request: Request, user: User = Depends(current_user))
     ans = ctx.ai_cache.get_raw(key)  # 7일 동안 저장해 둔 답 (색인이 바뀌면 열쇠가 달라져 새로 답함)
     cached = ans is not None
     if not cached:
-        terms, hits = ctx.law.index.search(q, limit=lawai.MAX_EVIDENCE)
+        terms, hits = ctx.law.index.search(q, limit=lawai.MAX_EVIDENCE, follow=True)
         ans = lawai.ask(client, q, hits, terms, limiter, detail=body.detail, model=model)
         if ans["status"] in ("answer", "not_in_data", "unclear", "not_found"):
             ctx.ai_cache.put_raw(key, ans)

@@ -76,3 +76,44 @@ def test_answer_text_drops_internal_source_numbers_but_keeps_article_names():
     assert clean_refs("표시합니다(L1, 시행규칙 [별표 2] 가목).") == "표시합니다(시행규칙 [별표 2] 가목)."
     assert clean_refs("심의 대상입니다(L5, L12). 또한 L3·L4 참고") == "심의 대상입니다. 또한 참고"
     assert clean_refs("제1조(목적) Lab (2024년 해석 기준)") == "제1조(목적) Lab (2024년 해석 기준)"
+
+
+def test_old_attachment_detection():
+    old = "식품등의_표시기준_고시전문_식약처 고시 제2018-108호_'18.12.19.hwp"
+    assert lawindex.file_year(old) == 2018 and lawindex.is_old_attachment(old, "20260301")
+    assert not lawindex.is_old_attachment("고시 전문(식약처 고시 제2026-50호, 2026.7.13.).hwpx", "20260301")
+    assert not lawindex.is_old_attachment("고시 전문.hwp", "20260301")  # 연도 없으면 남긴다
+    assert not lawindex.is_old_attachment("고시(제2025-3호).hwp", "20260301")  # 1년 차이는 남긴다
+
+
+def test_old_attachment_is_not_indexed(tmp_path):
+    api = FakeApi(routes())
+    old = "https://www.law.go.kr/LSW/flDownload.do?flSeq=9"
+    api.files = {old: hwpx(["옛날 기준 전문 내용"])}
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=api).run_once()
+    con = law.connect(p)
+    con.execute("UPDATE units SET label='고시전문_고시 제2018-108호.hwp' WHERE link=?", (old,))  # 2026년 고시에 붙은 2018년 판
+    con.commit()
+    idx = lawindex.LawIndex(p, tmp_path / "i.sqlite")
+    idx.refresh()
+    _, hits = idx.search("옛날 기준 전문 내용")
+    assert not any("옛날" in h["text"] for h in hits)
+    assert idx.info["old_attachments_skipped"] >= 1  # 같은 고시가 두 길로 들어와 2건일 수 있다
+
+
+def test_follow_annex_reference(tmp_path):
+    import json
+    rt = routes()
+    body = json.loads(json.dumps(rt[("lawService", "eflaw", "900")]))
+    body["법령"]["조문"]["조문단위"].append(
+        {"조문번호": "6", "조문여부": "조문", "조문제목": "영양표시", "조문내용": "제6조(영양표시) 영양표시 대상은 별표 1의 식품등으로 한다."})
+    rt[("lawService", "eflaw", "900")] = body
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=FakeApi(rt)).run_once()
+    idx = lawindex.LawIndex(p, tmp_path / "i.sqlite")
+    idx.refresh()
+    _, plain = idx.search("영양표시 대상", limit=1)
+    assert [h["label"] for h in plain] == ["제6조(영양표시)"]
+    _, hits = idx.search("영양표시 대상", limit=1, follow=True)
+    assert [h["label"] for h in hits] == ["제6조(영양표시)", "[별표 1] 과태료의 부과기준"] and hits[1]["followed"]

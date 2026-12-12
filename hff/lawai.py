@@ -64,7 +64,7 @@ def clean_refs(text: str) -> str:
 
 def evidence(hits: list[dict]) -> list[dict]:
     out = []
-    for i, h in enumerate(hits[:MAX_EVIDENCE], 1):
+    for i, h in enumerate(hits[:MAX_EVIDENCE + 3], 1):  # +3: 조문이 가리켜 따라온 별표
         out.append({"id": f"L{i}", "kind": KIND_NAME.get(h["kind"], h["kind"]), "title": h["title"], "label": h["label"],
                     "date": _date(h.get("date", "")), "url": h.get("url", ""), "text": _cut(h["text"])})
     return out

@@ -28,8 +28,9 @@ MFDS_CODE = "1471000"
 LAW_KEYWORDS = ("식품", "축산물", "건강기능")   # 법령 이름에 이 말이 들어간 식약처 소관 법령
 EXPC_QUERIES = ("식품", "축산물")               # 법제처 해석례: 안건명 검색
 PARSER = "6"          # 읽는 방법을 바꾸면 올린다 → 저장된 원본으로 다시 읽는다 (다시 받지 않음)
-REV = "8"
-AI_EVAL_REV = "1"     # 법령 AI 답 점검(정답지 20문항, 약 30~50원): 이 판이 바뀔 때만 서버에서 한 번 돈다             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+REV = "8"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
+AI_EVAL_REV = "1"     # 법령 AI 답 점검(정답지 20문항, 약 30원): 판마다 한 번만 (장부 hff/paid.py). 다시 돌리려면 올린다
+AI_EVAL_BUDGET = 100  # 원. 넘으면 그 자리에서 멈춘다
 MAX_FILE = 150_000_000  # 파일 하나 150MB까지 (고시 전문 압축은 50MB가 넘기도 한다)
 MAX_PAGES = 100       # 목록 한 종류에 최대 100쪽 × 100건
 KINDS = {"law": "법령", "admrul": "행정규칙", "mfds_expc": "식약처 법령해석", "expc": "법제처 법령해석례",
@@ -668,39 +669,53 @@ class Runner:
             time.sleep(600)
 
     def ai_eval_once(self) -> None:
-        """정답지로 법령 AI 답 점검 (유료: 판이 바뀔 때 한 번만). 근거로 기대한 법령·조문을 댔는지 센다."""
+        """정답지로 법령 AI 답 점검 (유료). 장부(hff.paid)에 먼저 적고 돈다 → 판마다 딱 한 번, 예산을 넘으면 멈춤.
+        근거로 기대한 법령·조문을 댔는지 센다. 다시 돌리려면 AI_EVAL_REV를 올린다."""
         if self.ai_client is None or not self.index.path.exists() or not self.eval_path.exists():
             return
+        from hff import ai, lawai, paid
+        ledger = self.ledger()
         con = connect(self.path)
-        row = con.execute("SELECT v FROM meta WHERE k='ai_eval_rev'").fetchone()
+        legacy = con.execute("SELECT v FROM meta WHERE k='ai_eval_rev'").fetchone()
         con.close()
-        if row and row[0] == AI_EVAL_REV:
+        if legacy and legacy[0] == AI_EVAL_REV:  # 장부가 생기기 전에 이미 한 점검
+            ledger.mark_done_before("AI 답 점검", AI_EVAL_REV, "장부 이전에 끝난 점검")
+        if ledger.done("AI 답 점검", AI_EVAL_REV) or self.ai_client() is None:
+            return
+        run = ledger.claim("AI 답 점검", AI_EVAL_REV, AI_EVAL_BUDGET, "정답지 20문항")
+        if run is None:
             return
         client = self.ai_client()
-        if client is None:
-            return
-        from hff import ai, lawai
         self.phase = "AI 답 점검"
         qs = json.loads(self.eval_path.read_text("utf-8"))["questions"]
-        rows, tokens, limit = [], [0, 0], ai.DailyLimit(0)
-        for item in qs:
-            terms, hits = self.index.search(item["q"], limit=lawai.MAX_EVIDENCE)
-            a = lawai.ask(client, item["q"], hits, terms, limit)
-            used = [f"{u['title']} {u['label']}" for u in a["used"]]
-            tokens = [tokens[0] + a["tokens"][0], tokens[1] + a["tokens"][1]]
-            rows.append({"q": item["q"], "status": a["status"], "error": a.get("error", ""),
-                         "cite_ok": any(any(e in n for e in item["expect"]) for n in used),
-                         "answer": a["text"][:700], "used": used[:4]})
-        result = {"at": _t(time.time()), "rev": AI_EVAL_REV,
+        rows, tokens, limit, status = [], [0, 0], ai.DailyLimit(0), "done"
+        try:
+            for item in qs:
+                terms, hits = self.index.search(item["q"], limit=lawai.MAX_EVIDENCE, follow=True)
+                a = lawai.ask(client, item["q"], hits, terms, limit)
+                used = [f"{u['title']} {u['label']}" for u in a["used"]]
+                tokens = [tokens[0] + a["tokens"][0], tokens[1] + a["tokens"][1]]
+                rows.append({"q": item["q"], "status": a["status"], "error": a.get("error", ""),
+                             "cite_ok": any(any(e in n for e in item["expect"]) for n in used),
+                             "answer": a["text"][:700], "used": used[:4]})
+                run.spend(ai.cost_won(ai.MODEL, tuple(a["tokens"])))
+        except paid.OverBudget as e:
+            status = f"예산 초과로 멈춤: {e}"
+        finally:
+            ledger.finish(run, "done" if status == "done" else "budget_stop", "" if status == "done" else status)
+            self.phase = ""
+        result = {"at": _t(time.time()), "rev": AI_EVAL_REV, "status": status,
                   "score": f"{sum(r['cite_ok'] for r in rows)}/{len(rows)}",
                   "answered": sum(r["status"] == "answer" for r in rows), "tokens": tokens,
-                  "won": round(ai.cost_won(ai.MODEL, tuple(tokens)), 1), "rows": rows}
+                  "won": round(run.won, 1), "rows": rows}
         con = connect(self.path)
         con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval', ?)", (json.dumps(result, ensure_ascii=False),))
-        con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval_rev', ?)", (AI_EVAL_REV,))
         con.commit()
         con.close()
-        self.phase = ""
+
+    def ledger(self):
+        from hff import paid
+        return paid.Ledger(lambda: connect(self.path))
 
     def _run_if_due(self) -> None:
         if self.due():
@@ -825,6 +840,7 @@ class Runner:
             " GROUP BY kind, status, note) LIMIT 30")]
         row = con.execute("SELECT v FROM meta WHERE k='shapes'").fetchone()
         out["shapes"] = json.loads(row[0]) if row else None
+        out["paid"] = self.ledger().history()
         row = con.execute("SELECT v FROM meta WHERE k='ai_eval'").fetchone()
         out["ai_eval"] = json.loads(row[0]) if row else None
         row = con.execute("SELECT v FROM meta WHERE k='index'").fetchone()

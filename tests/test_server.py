@@ -320,3 +320,37 @@ def test_law_ai_eval_runs_once_per_rev(tmp_path, monkeypatch):
     monkeypatch.setattr(law, "AI_EVAL_REV", "2")
     r.ai_eval_once()
     assert ai.calls == 2
+
+
+def test_law_ai_eval_crash_and_budget(tmp_path, monkeypatch):
+    import json as _json
+    from hff import law
+    r = _law_runner(tmp_path)
+    r.eval_path = tmp_path / "eval.json"
+    r.eval_path.write_text(_json.dumps({"questions": [{"q": "건강기능식품 정의", "expect": ["정의"]}] * 3},
+                                       ensure_ascii=False))
+    ai = FakeAI()
+    r.ai_client = lambda: ai
+    monkeypatch.setattr(law, "AI_EVAL_BUDGET", 0.3)  # 한 문항 약 0.22원 → 두 문항째에서 예산 초과
+    r.ai_eval_once()
+    ev = r.status()["ai_eval"]
+    assert ev["status"].startswith("예산 초과로 멈춤") and ai.calls < 3
+    assert r.status()["paid"][0]["status"] == "budget_stop"
+    # 서버가 도중에 꺼졌던 판: 장부에 시작만 적혀 있어도 다시 돌지 않는다
+    monkeypatch.setattr(law, "AI_EVAL_REV", "끊긴판")
+    r.ledger().claim("AI 답 점검", "끊긴판", 100)
+    before = ai.calls
+    r.ai_eval_once()
+    assert ai.calls == before
+
+
+def test_law_ai_eval_legacy_record_is_respected(tmp_path):
+    from hff import law
+    r = _law_runner(tmp_path)
+    con = law.connect(r.path)
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval_rev', ?)", (law.AI_EVAL_REV,))  # 장부 전에 이미 한 점검
+    con.commit()
+    ai = FakeAI()
+    r.ai_client = lambda: ai
+    r.ai_eval_once()
+    assert ai.calls == 0

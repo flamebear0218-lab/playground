@@ -14,6 +14,7 @@ import re
 import sqlite3
 import time
 
+INDEX_REV = "2"  # 색인 만드는 법을 바꾸면 올린다 → 자료가 그대로여도 다시 만든다
 CHUNK = 900
 OVERLAP = 120
 PER_DOC = 3
@@ -54,6 +55,31 @@ def split(text: str, size: int = CHUNK, overlap: int = OVERLAP) -> list[str]:
     return out
 
 
+_YEAR_PATTERNS = (
+    re.compile(r"제\s*(20\d\d)\s*-\s*\d+\s*호"),            # 고시 제2018-108호
+    re.compile(r"(20\d\d)\s*[.\-년]\s*\d{1,2}\s*[.\-월]"),     # 2018.12.19 / 2018년 12월
+    re.compile(r"['‘’]\s*(\d\d)\s*\.\s*\d{1,2}\s*\.\s*\d{1,2}"),  # '18.12.19
+)
+
+
+def file_year(name: str) -> int | None:
+    """첨부파일 이름 속 연도 (없으면 None). 여러 개면 가장 최근 것."""
+    years = []
+    for pat in _YEAR_PATTERNS:
+        for y in pat.findall(name or ""):
+            y = int(y)
+            years.append(y + 2000 if y < 100 else y)
+    return max(years) if years else None
+
+
+def is_old_attachment(name: str, doc_date: str) -> bool:
+    """고시의 옛 판 첨부(예: 2026년 고시에 붙은 '고시 제2018-108호' 전문)인가.
+    파일 이름의 연도가 문서 발령 연도보다 2년 이상 앞서면 옛 판으로 본다 (옛 기준으로 답하지 않게, 2026-12)."""
+    y = file_year(name)
+    doc = "".join(ch for ch in (doc_date or "") if ch.isdigit())
+    return bool(y and len(doc) >= 4 and y <= int(doc[:4]) - 2)
+
+
 def _file_texts(law_con) -> dict[str, str]:
     return {lk: t for lk, t in law_con.execute("SELECT link, text FROM files WHERE status='ok'")}
 
@@ -69,7 +95,7 @@ def source_version(law_db: pathlib.Path) -> str:
         return ""
     finally:
         con.close()
-    return hashlib.sha1(repr((a, b, c)).encode()).hexdigest()[:16]
+    return hashlib.sha1(repr((a, b, c, INDEX_REV)).encode()).hexdigest()[:16]
 
 
 def build(law_db: pathlib.Path, index_path: pathlib.Path) -> dict:
@@ -84,11 +110,14 @@ def build(law_db: pathlib.Path, index_path: pathlib.Path) -> dict:
     out = sqlite3.connect(tmp)
     out.executescript(SCHEMA)
     rows = []
-    n_chunks = 0
+    n_chunks = n_old = 0
     docs = law.execute("SELECT key, kind, title, sub, number, effective, promulgated, url FROM docs WHERE current=1")
     for key, kind, title, sub, number, eff, prom, url in docs.fetchall():
         for part, label, text, link in law.execute(
                 "SELECT part, label, text, link FROM units WHERE key=? ORDER BY seq", (key,)):
+            if part == "첨부" and kind == "admrul" and is_old_attachment(label, prom):
+                n_old += 1
+                continue
             body = text or ""
             first_link = ""
             if link:
@@ -121,7 +150,7 @@ def build(law_db: pathlib.Path, index_path: pathlib.Path) -> dict:
     out.close()
     law.close()
     os.replace(tmp, index_path)
-    return {"version": ver, "chunks": n_chunks, "seconds": round(time.time() - t0, 1)}
+    return {"version": ver, "chunks": n_chunks, "old_attachments_skipped": n_old, "seconds": round(time.time() - t0, 1)}
 
 
 # ---------- 찾기 ----------
@@ -203,6 +232,35 @@ def search(con: sqlite3.Connection, question: str, limit: int = 12) -> tuple[lis
     return terms, out
 
 
+_ANNEX_REF = re.compile(r"(?<![법령영칙]\s)(?<![법령영칙])별표\s*(\d+)(?:\s*의\s*(\d+))?")
+
+
+def follow_annexes(con: sqlite3.Connection, hits: list[dict], max_add: int = 3) -> list[dict]:
+    """맞은 조문이 같은 문서의 '별표 ○'를 가리키면 그 별표(첫 조각)도 함께 가져온다.
+    예: 시행규칙 제6조 '별표 4의 식품등' → 같은 시행규칙의 [별표 4]. ('법 별표'·'영 별표'처럼 다른 법의 별표는 따라가지 않음)"""
+    have = {(h["key"], h["label"].split(" (")[0]) for h in hits}
+    added: list[dict] = []
+    cols = ("id", "key", "kind", "title", "sub", "number", "date", "url", "label", "text", "link")
+    for h in hits:
+        if h["kind"] not in ("law", "admrul") or h["label"].startswith("[별표"):
+            continue
+        for no, br in _ANNEX_REF.findall(h["text"]):
+            head = f"[별표 {int(no)}" + (f"의{int(br)}" if br else "") + "]"
+            if any(k == h["key"] and lab.startswith(head) for k, lab in have):
+                continue
+            row = con.execute(
+                "SELECT " + ", ".join(cols) + " FROM chunks WHERE key=? AND (label LIKE ? OR label LIKE ?)"
+                " ORDER BY id LIMIT 1", (h["key"], head + " %", head)).fetchone()
+            if row:
+                d = dict(zip(cols, row))
+                d["followed"] = True
+                added.append(d)
+                have.add((d["key"], d["label"].split(" (")[0]))
+            if len(added) >= max_add:
+                return hits + added
+    return hits + added
+
+
 class LawIndex:
     """서버에서 쓰는 색인: 읽기 전용 연결 + 법령 자료가 바뀌면 뒤에서 다시 만든다."""
 
@@ -239,12 +297,14 @@ class LawIndex:
             return None
         return sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
 
-    def search(self, question: str, limit: int = 12):
+    def search(self, question: str, limit: int = 12, follow: bool = False):
+        """follow=True: 맞은 조문이 가리키는 같은 문서의 별표도 덧붙인다 (AI 답할 때)."""
         con = self.con()
         if con is None:
             return query_terms(question), []
         try:
-            return search(con, question, limit)
+            terms, hits = search(con, question, limit)
+            return terms, (follow_annexes(con, hits) if follow else hits)
         finally:
             con.close()
 
