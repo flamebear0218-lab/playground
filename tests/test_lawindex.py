@@ -2,7 +2,7 @@
 from test_docfile import hwpx
 from test_law import FakeApi, routes
 
-from hff import law, lawindex
+from hff import law, lawindex, lawparse
 
 
 def _built(tmp_path):
@@ -48,7 +48,7 @@ def test_per_doc_limit(tmp_path):
 
 def test_reparse_triggers_rebuild(tmp_path, monkeypatch):
     idx = _built(tmp_path)
-    monkeypatch.setattr(law, "PARSER", "새판")
+    monkeypatch.setattr(lawparse, "PARSER", "새판")
     law.reparse(law.connect(idx.law_db))
     assert idx.refresh()
 

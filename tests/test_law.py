@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from hff import law
+from hff import law, lawparse
 
 LAW_BODY = {"법령": {
     "기본정보": {"법령ID": "1234", "법령명_한글": "건강기능식품에 관한 법률", "법종구분": {"content": "법률"},
@@ -71,7 +71,6 @@ class FakeApi(law.Api):
             if k in self.routes:
                 v = self.routes[k]
                 v = v(params) if callable(v) else v
-                self.samples.setdefault(f"{service}:{params.get('target')}", v)
                 return v
         return {"Empty": {"totalCnt": "0"}}
 
@@ -158,7 +157,6 @@ def test_collect_end_to_end_then_skip_unchanged(tmp_path):
     assert st["docs"]["행정규칙"]["current"] == 2  # 식약처 고시 + 법령이 위임한 다른 부처 고시
     assert st["docs"]["식약처 법령해석"]["current"] == 1 and st["docs"]["법제처 법령해석례"]["current"] == 1
     assert st["units"]["조문"] >= 5 and "SECRETOC" not in json.dumps(st, ensure_ascii=False)
-    assert st["shapes"]["lawService:eflaw"]["법령"]["조문"]["조문단위"][1] == "×3"
 
     first = len(api.log)
     r.run_once()  # 바뀐 것 없음 → 목록만 다시 보고 본문은 안 받는다
@@ -224,7 +222,7 @@ def test_reparse_uses_stored_raw_without_network(tmp_path, monkeypatch):
     con = law.connect(p)
     con.execute("DELETE FROM units")
     con.commit()
-    monkeypatch.setattr(law, "PARSER", "다음판")
+    monkeypatch.setattr(lawparse, "PARSER", "다음판")
     assert law.reparse(con) == 5  # 법령 1 + 고시 2 + 해석 2: 모두 다시 읽음
     assert law.reparse(con) == 0  # 두 번째는 할 것 없음
     assert con.execute("SELECT COUNT(*) FROM units").fetchone()[0] > 5
@@ -358,3 +356,45 @@ def test_failure_of_old_code_does_not_block_fixed_code(tmp_path, monkeypatch):
     con.execute("INSERT OR REPLACE INTO meta VALUES ('tried_rev', '고친판')")
     con.commit()
     assert r.due()  # 옛 코드의 실패 때문에 기다리지 않는다
+
+
+def test_delegated_rule_uses_current_version_and_is_not_duplicated(tmp_path):
+    rt = routes()
+    # 법령이 맡긴 고시 둘: 하나는 식약처 목록에 이미 있는 고시의 옛 판, 하나는 다른 부처 고시(옛 판 번호)
+    rt[("lawService", "lsDelegated", "900")] = {"LawService": {"위임정보": [
+        {"조문번호": "14", "위임행정규칙일련번호": "1999", "위임행정규칙제목": "건강기능식품의 기준 및 규격"},
+        {"조문번호": "15", "위임행정규칙일련번호": "3300", "위임행정규칙제목": "다른 부처 고시"}]}}
+    rt[("lawSearch", "admrul", "다른 부처 고시")] = _list("AdmRulSearch", "admrul", [
+        {"행정규칙일련번호": "3400", "행정규칙명": "다른 부처 고시", "행정규칙ID": "B7", "소관부처명": "농림축산식품부"}])
+    api = FakeApi(rt)
+    p = tmp_path / "law.sqlite"
+    law.Runner(p, "x", api=api).run_once()
+    con = law.connect(p)
+    keys = sorted(k for (k,) in con.execute("SELECT key FROM docs WHERE kind='admrul' AND current=1"))
+    assert keys == ["admrul:A1", "admrul:B7"]  # 옛 판 1999는 따로 저장되지 않는다
+    assert ("lawService", "admrul", "3400") in api.log and ("lawService", "admrul", "3300") not in api.log
+
+
+def test_restart_resumes_unfinished_cycle(tmp_path):
+    p = tmp_path / "law.sqlite"
+    r = law.Runner(p, "x", api=FakeApi(routes()))
+    orig = law.Collector.files
+    law.Collector.files = lambda self: (_ for _ in ()).throw(KeyboardInterrupt())  # 파일 단계 도중 서버가 꺼진 것처럼
+    try:
+        try:
+            r.run_once()
+        except KeyboardInterrupt:
+            pass
+    finally:
+        law.Collector.files = orig
+        r.running = False
+    assert r.status()["cycle"]["done_steps"] == ["법령·고시", "해석", "안내서"]
+    api2 = FakeApi(routes())
+    law.Runner(p, "x", api=api2).run_once()  # 다시 켜짐 → 파일 단계만
+    assert not [k for k in api2.log if k[0] == "lawSearch"]  # 목록을 처음부터 다시 보지 않는다
+    assert any(k[0] == "download" for k in api2.log)
+    st = law.Runner(p, "x").status()
+    assert st["runs"][0]["ok"] and st["cycle"] is None and st["runs"][0]["stats"]["건너뜀:법령·고시"] == 1
+    api3 = FakeApi(routes())
+    law.Runner(p, "x", api=api3).run_once()  # 바퀴가 끝났으니 다음은 처음부터
+    assert any(k[0] == "lawSearch" for k in api3.log)

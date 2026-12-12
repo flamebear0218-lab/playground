@@ -47,6 +47,7 @@
 - 세 칸 모두 쉬운 말로. 용어를 쓰면 괄호로 풀이.
 
 ## 법령 질의 기능 (2026-12, 1~3단계 만듦)
+- 파일: `hff/lawapi.py`(법제처·누리집 부르기) · `lawparse.py`(읽기, PARSER) · `lawstore.py`(저장) · `lawcollect.py`(모으는 순서) · `law.py`(서버 실행·상태, REV) · `paid.py`(유료 일 판마다 한 번 장부).
 - 1단계 법제처 수집 `hff/law.py`: 서버 `.env`의 `LAW_OC`가 있으면 하루 한 번 식약처 소관 식품 법령·행정규칙·법령해석을 `/data/law.sqlite`에 모은다 (바뀐 것만).
 - 2단계 `hff/guide.py`: 식약처 공무원지침서·민원인안내서(식품 관련만), 식품안전나라 법령 유권해석 모음. 첨부·별표 파일 글자 뽑기 `hff/docfile.py` (PDF·HWP·HWPX·HWPML·DOCX·ZIP). 식약처 누리집은 해외 접속이 막혀 서울 서버에서만 열린다.
 - 3단계 `hff/lawindex.py`(검색 색인·정답지 점검, 0원) + `hff/lawai.py`(AI 답, 근거 L번호) + 화면 `/law`. 정답지 `data/law_eval.json`.
