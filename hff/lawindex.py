@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 
-INDEX_REV = "2"  # 색인 만드는 법을 바꾸면 올린다 → 자료가 그대로여도 다시 만든다
+INDEX_REV = "3"  # 색인 만드는 법을 바꾸면 올린다 → 자료가 그대로여도 다시 만든다
 CHUNK = 900
 OVERLAP = 120
 PER_DOC = 3

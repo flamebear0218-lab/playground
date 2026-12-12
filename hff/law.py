@@ -21,8 +21,10 @@ from hff.lawparse import KINDS, list_rows, parse_admrul, parse_interp, parse_law
 from hff.lawstore import connect, reparse, save_doc  # noqa: F401
 
 REV = "9"             # 모으는 방법(대상·요청)을 바꾸면 올린다 → 서버가 새 코드로 켜지자마자 다시 모은다
-AI_EVAL_REV = "1"     # 법령 AI 답 점검(정답지 20문항, 약 30원): 판마다 한 번만 (장부 hff/paid.py). 다시 돌리려면 올린다
+AI_EVAL_REV = "2"     # 법령 AI 답 점검(정답지 20문항, 약 30원): 판마다 한 번만 (장부 hff/paid.py). 다시 돌리려면 올린다
 AI_EVAL_BUDGET = 100  # 원. 넘으면 그 자리에서 멈춘다
+OCR_REV = "1"         # 스캔 PDF 글자 읽기(유료): 판마다 한 번. 예상 비용이 예산 안일 때만 시작
+OCR_BUDGET = 1000     # 원 (2026-12 사용자 허락: 예산 상한 1,000원)
 
 
 class Runner:
@@ -57,7 +59,8 @@ class Runner:
         except Exception:  # noqa: BLE001
             pass
         while True:
-            for job in (self.index_once, self.ai_eval_once, self._run_if_due, self.index_once):
+            for job in (self.index_once, self.ocr_once, self.index_once, self.ai_eval_once, self._run_if_due,
+                        self.index_once):
                 try:
                     job()
                 except Exception:  # noqa: BLE001 (기록은 각 일이 남긴다)
@@ -108,6 +111,41 @@ class Runner:
         con.execute("INSERT OR REPLACE INTO meta VALUES ('ai_eval', ?)", (json.dumps(result, ensure_ascii=False),))
         con.commit()
         con.close()
+
+    def ocr_once(self) -> None:
+        """스캔 PDF 글자 읽기: 먼저 무료로 쪽수를 세어(계획) 상태 주소에 적고, 예상 비용이 예산 안이면 한 번만 읽는다."""
+        if self.ai_client is None or self.running or self.ai_client() is None:
+            return
+        from hff import ai, lawocr, paid
+        ledger = self.ledger()
+        if ledger.done("스캔 PDF 글자 읽기", OCR_REV):
+            return
+        con = connect(self.path)
+        try:
+            if not lawocr.targets(con):
+                return
+            self.phase = "스캔 PDF 쪽수 세기 (무료)"
+            api = self.api_factory()
+            plan = lawocr.plan(con, api)
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('ocr_plan', ?)", (json.dumps(plan, ensure_ascii=False),))
+            con.commit()
+            if plan["estimate_won"] > OCR_BUDGET:  # 예상이 예산을 넘으면 시작하지 않는다 (사람이 정함)
+                return
+            run = ledger.claim("스캔 PDF 글자 읽기", OCR_REV, OCR_BUDGET,
+                               f"{len(plan['files'])}개 파일 {plan['pages']}쪽, 예상 {plan['estimate_won']}원")
+            if run is None:
+                return
+            self.phase = "스캔 PDF 글자 읽기"
+            status, note = "done", ""
+            try:
+                res = lawocr.run(con, api, self.ai_client(), run, ai.MODEL)
+                note = f"읽음 {res['done']}개, 실패 {res['failed']}개"
+            except paid.OverBudget as e:
+                status, note = "budget_stop", str(e)
+            ledger.finish(run, status, note)
+        finally:
+            con.close()
+            self.phase = ""
 
     def ledger(self):
         from hff import paid
@@ -241,6 +279,8 @@ class Runner:
                                else {"q": r["q"], "status": r["status"], "cite_ok": True, "used": r["used"][:1]}
                                for r in ai_eval["rows"]]
         out["ai_eval"] = ai_eval
+        from hff import lawocr
+        out["ocr_plan"] = lawocr.summary(meta("ocr_plan"))
         out["paid"] = self.ledger().history()
         con.close()
         return out

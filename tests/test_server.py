@@ -317,7 +317,7 @@ def test_law_ai_eval_runs_once_per_rev(tmp_path, monkeypatch):
     assert ev["score"] == "1/2" and ev["rows"][1]["status"] == "not_found" and ev["won"] > 0
     r.ai_eval_once()
     assert ai.calls == 1  # 같은 판이면 다시 돈을 쓰지 않는다
-    monkeypatch.setattr(law, "AI_EVAL_REV", "2")
+    monkeypatch.setattr(law, "AI_EVAL_REV", "다음판")
     r.ai_eval_once()
     assert ai.calls == 2
 
