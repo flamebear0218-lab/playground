@@ -195,7 +195,7 @@ function Results({ table, conds }: { table: string; conds: Cond[] }) {
               ⬇ 목록 내려받기 (CSV·엑셀용)
             </a>
             <span className="caption">
-              줄을 누르면 아래에 자세한 내용이, 왼쪽 칸을 2~3개 고르면 나란히 비교가 나와요.
+              자세히 보고 싶은 칸을 눌러보세요! 맨 앞 네모 칸을 누르면 비교도 가능해요.
             </span>
           </div>
           {sel.length === 1 && (

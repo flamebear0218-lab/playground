@@ -148,7 +148,7 @@ function AiBox({ q }: { q: string }) {
         )}
       </div>
       {!asked ? (
-        <p className="caption">문장으로 물어보면(예: 비타민D 1일 섭취량이 얼마야?) 바로 AI가 답해요.</p>
+        <p className="caption">찾는 결과가 안 보이면, AI에게 물어보세요! 더 정확하게 자료를 찾아 답해 드려요.</p>
       ) : error ? (
         <div className="alert error">{error}</div>
       ) : !ans ? (
